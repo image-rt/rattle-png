@@ -7,11 +7,33 @@ import random
 import tempfile
 import unittest
 
+from cost_study import DRIVERS, EVENTS, FRAMES, counters, report
 from measure_team import COST, COST_BINARIES, binary, command
 from series import invoke, run
 from team_report import summarize
 from test_lanes import retry_frame
 from test_team_report import fixtures
+
+
+class Counters(unittest.TestCase):
+    def test_perf_stat_requires_one_user_counter_per_event(self):
+        lines = [f"{i+1},,{event}:u,12345,100.00,," for i, event in enumerate(EVENTS)]
+        self.assertEqual(counters(lines[::-1]), [1, 2, 3, 4])
+        for invalid in (lines[1:], lines * 2, [lines[0].replace("100.00", "30.00"), *lines[1:]],
+                        [lines[0].replace(":u", ""), *lines[1:]]):
+            with self.assertRaises(ValueError):
+                counters(invalid)
+
+    def test_report_checks_samples_and_normalizes_counts(self):
+        rows = [dict(driver=d, round=i, frames=FRAMES, **dict.fromkeys(EVENTS, i * FRAMES * 10))
+                for i in (1, 2) for d in DRIVERS]
+        out = StringIO()
+        with redirect_stdout(out):
+            report(rows)
+            for broken in (rows[:-1], rows * 2, [dict(rows[0], frames=1), *rows[1:]]):
+                with self.assertRaises(ValueError):
+                    report(broken)
+        self.assertIn("stripes-batch 15 15 15 15", out.getvalue())
 
 
 class Cost(unittest.TestCase):
