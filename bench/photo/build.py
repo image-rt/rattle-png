@@ -30,7 +30,7 @@ def prepare(folder, policy):
     edit(codec / "BUILD.bazel", "@rattle//examples/zlib/deflate", "//bench/photo")
     edit(codec / "src/lib.rt", "use deflate::Kernels;", "")
     edit(codec / "src/lib.rt", "deflate::deflate(data, level, Kernels::None, out)",
-         f"photo::{policy}(data, out)")
+         f"photo::deflate(data, out, {policy})")
     edit(folder / "zip/BUILD.bazel", "@rattle//examples/zlib:codec", f"//{codec}:codec")
     for name in ("pngcodec", "bench"):
         target = folder / name
@@ -48,10 +48,16 @@ def main():
     output = ROOT / ".work/bench"
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="photo_") as tmp:
-        folder = Path(tmp).relative_to(ROOT)
-        prepare(folder, "deflate")
-        subprocess.run([bazel, "build", f"//{folder}/bench:driver", "//bench:driver"], check=True)
-        for path, name in [(folder / "bench/driver", "literals"), ("bench/driver", "rattle-png")]:
+        root = Path(tmp).relative_to(ROOT)
+        drivers = {"rattle-png": Path("bench/driver")}
+        for name, policy in [("literals", "false"), ("sampled", "true")]:
+            folder = root / name
+            folder.mkdir()
+            prepare(folder, policy)
+            drivers[name] = folder / "bench/driver"
+        targets = [f"//{p.parent}:driver" for p in drivers.values()]
+        subprocess.run([bazel, "build", *targets], check=True)
+        for name, path in drivers.items():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
 

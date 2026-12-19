@@ -4,6 +4,7 @@ rattle_library(
     name = "photo",
     deps = [
         "@rattle//examples/zlib/blocks",
+        "@rattle//examples/zlib/bytes",
         "@rattle//examples/zlib/common",
         "@rattle//examples/zlib/lemmas",
         "@rattle//library/std",
