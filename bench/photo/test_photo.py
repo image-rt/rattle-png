@@ -1,0 +1,65 @@
+"""Exercise the experimental DEFLATE policies through the zlib and PNG interfaces."""
+from pathlib import Path
+import random
+import sys
+import tempfile
+import unittest
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import run
+from test_png import scanlines
+
+POLICIES = ("literals", "sampled", "sparse")
+
+
+class Photo(unittest.TestCase):
+    def check_stream(self, raw):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bytes"
+            path.write_bytes(raw)
+            for policy in POLICIES:
+                with self.subTest(length=len(raw), policy=policy):
+                    data = run.invoke(policy, "compress", (1, 1, 3), 6, path)[0]
+                    self.assertLessEqual(len(data), len(raw) + 5 * (len(raw) // 65535 + 1) + 6)
+                    reader = zlib.decompressobj()
+                    self.assertEqual(reader.decompress(data), raw)
+                    self.assertTrue(reader.eof)
+                    self.assertFalse(reader.unused_data)
+
+    def test_boundaries(self):
+        rng = random.Random(914)
+        for size in [*range(18), 257, 258, 259, 1023, 1024, 1025, 1031, 1032,
+                     32767, 32768, 32769, 65534, 65535, 65536, 131071]:
+            self.check_stream(rng.randbytes(size))
+
+    def test_repeats(self):
+        rng = random.Random(88)
+        for distance in [1, 2, 5, 6, 7, 8, 13, 256, 32767, 32768, 32769]:
+            pattern = rng.randbytes(distance)
+            self.check_stream((pattern * (131072 // distance + 1))[:131072])
+        self.check_stream((rng.randbytes(8192) + bytes(8192)) * 16)
+
+    def test_png(self):
+        rng = random.Random(92)
+        with tempfile.TemporaryDirectory() as tmp:
+            raw, png = [Path(tmp) / name for name in ("rgb", "out.png")]
+            for c in (3, 4):
+                for w, h in [(1, 1), (3, 17), (256, 128), (769, 257)]:
+                    dims = (w, h, c)
+                    line = rng.randbytes(w * c)
+                    pixels = (line + bytes(w * c) + line * 2) * (h // 4) + line * (h % 4)
+                    raw.write_bytes(pixels)
+                    rows = scanlines(pixels, *dims, [4])
+                    for policy in POLICIES:
+                        with self.subTest(dims=dims, policy=policy):
+                            result = run.invoke(policy, "encode", dims, 6, raw)[0]
+                            self.assertEqual(run.residuals(result, dims), rows)
+                            png.write_bytes(result)
+                            for codec in run.CODECS:
+                                decoded = run.invoke(codec, "decode", dims, 6, png)[0]
+                                self.assertEqual(decoded, pixels, codec)
+
+
+if __name__ == "__main__":
+    unittest.main()
