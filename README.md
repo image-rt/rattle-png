@@ -219,6 +219,14 @@ reduced the mixed photo and noise peak from 9,428 to 8,516 KiB,
 still above the 8 MiB target. The PNG bytes matched the fixed
 schedule on all 52 images.
 
+The [smaller DEFLATE buffers](bench/results/lean.md) brought the mixed
+peak down to **8,108 KiB**, leaving **84 KiB** below 8 MiB. The same
+peak held when alternating photos, black frames and noise for 108
+frames in either order. All 52 PNGs matched the previous experiment.
+Across 96 Kodak rounds this build reached **8.85×** over warmed v0.1.0,
+compared with **8.48×** for the previous reserved build. Only one of
+four runs reached 10×.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

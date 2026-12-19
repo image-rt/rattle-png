@@ -461,3 +461,47 @@ after a misleading noise sample. End-to-end PNG correctness, concurrent
 assembly and equivalence between masks remain outside the proof.
 Retained scratch can contain previous frame data. The driver does
 not provide secure erasure.
+
+## Direct match lookup and smaller DEFLATE buffers
+
+The [mixed-input study](../results/lean.md) uses the same Linux AVX-512
+target and [sequence controls](#reusing-workers). Build `--guarded`,
+`--workspace` and `--reserved` as in the [workspace study](#reusing-deflate-storage)
+before running the tests and sweeps.
+
+```sh
+python3 bench/stripes/build.py --direct --check-proof
+python3 bench/stripes/build.py --lean --check-proof
+python3 bench/stripes/test_workspace.py
+for id in a b c d; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --lean \
+        --photos /path/to/kodak --rounds 24 --output ".work/lean-$id.csv"
+done
+python3 bench/stripes/team_report.py .work/lean-{a,b,c,d}.csv
+for mode in fixed timed; do
+    flags=()
+    if [ "$mode" = timed ]; then flags+=(--timed); fi
+    taskset -c 0-15 python3 bench/stripes/workspace_study.py --lean \
+        "${flags[@]}" --rounds 8 --photos /path/to/kodak \
+        --extra /path/to/other-jpegs --unseen /path/to/reserved-jpegs \
+        > ".work/lean-$mode.csv"
+    python3 bench/stripes/workspace_study.py --lean "${flags[@]}" \
+        --report ".work/lean-$mode.csv"
+done
+```
+
+All four parallel drivers use mask 15. The [direct patch](workspace/direct.patch)
+reads a candidate from the current part of the link ring when the scalar
+planner needs it. The [lean patch](workspace/lean.patch) also skips the
+unused short-key table and reduces the bit writer's staging buffer to
+2 KiB. Both drivers still reserve space for a retry on seeded stripes
+and assemble one contiguous PNG before stopping the timer.
+
+The removed scalar lookup table no longer needs the loop invariant
+for filling it. A checked helper bounds the distance minus one below
+32,768. The negative test accepts one extra distance and requires
+Rattle to reject the modified helper. This replaces the old test for
+an undersized lookup table in these two builds. The other five
+negative checks and the DEFLATE postconditions remain in place.
+Tests cover part boundaries, 16-bit index wraparound, retries and
+all 16 reuse masks. PNG identity and the memory target are empirical.
