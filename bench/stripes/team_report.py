@@ -90,7 +90,25 @@ def summarize(rows):
         print()
 
 
+def pool(sweeps):
+    """Keep individual observations and give each run a distinct round range."""
+    offset = 0
+    for sweep in sweeps:
+        rounds = set()
+        for row in sweep:
+            i = int(row["round"])
+            rounds.add(i)
+            yield dict(row, round=i + offset)
+        if not rounds or rounds != set(range(1, len(rounds) + 1)):
+            raise ValueError("expected consecutive rounds within each sweep")
+        offset += len(rounds)
+
+
+def read(path):
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", newline="") as f:
+        yield from csv.DictReader(f)
+
+
 if __name__ == "__main__":
-    opener = gzip.open if sys.argv[1].endswith(".gz") else open
-    with opener(sys.argv[1], "rt", newline="") as f:
-        summarize(csv.DictReader(f))
+    summarize(pool(read(path) for path in sys.argv[1:]))

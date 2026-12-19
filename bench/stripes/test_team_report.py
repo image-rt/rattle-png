@@ -4,7 +4,7 @@ from io import StringIO
 import unittest
 
 from measure_team import AFFINITY, BALANCED, BUDGET, INPLACE, KEYS, MEMORY, PHOTOS, STANDARD
-from team_report import summarize
+from team_report import pool, summarize
 
 
 def fixtures(matrix=STANDARD):
@@ -66,6 +66,21 @@ class Report(unittest.TestCase):
             rows[-1]["output_sha256"] = "changed"
             with self.assertRaisesRegex(ValueError, "changed output"):
                 summarize(rows)
+
+    def test_pool_keeps_individual_rounds_and_detects_changed_bytes(self):
+        first = list(fixtures(INPLACE))
+        second = [dict(r, ns=9_000_000) for r in first]
+        second.extend(dict(r, round=2) for r in first)
+        out = StringIO()
+        with redirect_stdout(out):
+            summarize(pool([first, second]))
+        self.assertIn("inplace (3 rounds)", out.getvalue())
+        self.assertIn("| series-original | 1 | 1.000 | 9.000 |", out.getvalue())
+        second[-1]["output_sha256"] = "different"
+        with self.assertRaisesRegex(ValueError, "changed output"):
+            summarize(pool([first, second]))
+        with self.assertRaisesRegex(ValueError, "consecutive"):
+            list(pool([first, [], second]))
 
     def test_inplace_must_match_out_of_place_bytes(self):
         rows = list(fixtures(INPLACE))
