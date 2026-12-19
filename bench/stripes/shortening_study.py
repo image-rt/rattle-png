@@ -11,7 +11,8 @@ import tempfile
 
 from history_study import images
 from key_study import parts
-from series import run
+from measure_team import EMISSION_DRIVERS, command
+from series import invoke, run
 from shift_study import repeated
 from team_report import pool, read, summarize
 
@@ -144,14 +145,61 @@ def by_choices(decisions, timings, recovery=False):
             print(f"{lo}-{hi}", len(changes), sum(x < 0 for x in changes), f"{median(changes):+.2%}")
 
 
+def related(dims, raw, mirrored):
+    pitch = dims[0]*dims[2]
+    flipped = b"".join(raw[i:i+pitch] for i in range(len(raw)-pitch, -1, -pitch))
+    yield from zip(SETS, (raw, flipped, repeated(dims, raw)), strict=True)
+    if mirrored:
+        yield "mirrored", mirror(dims, raw)
+
+
+def check_emission(folder, inputs, reference):
+    """Compare persistent token loops to each other and the archived Shift 8 PNGs."""
+    remaining = {}
+    for row in reference:
+        key = row["group"], row["image"], row["set"]
+        if key in remaining:
+            raise ValueError("duplicate reference")
+        remaining[key] = row
+    count = len(remaining)
+    batch, png = folder / "frames", folder / "out.png"
+    for group, name, dims, raw in inputs:
+        frames = list(related(dims, raw, True))
+        batch.write_bytes(b"".join(pixels for _, pixels in frames))
+        expected = None
+        for driver in EMISSION_DRIVERS:
+            exe, args = command(driver)
+            results = invoke(exe, dims, 8, batch, len(frames), *args, inplace=True)
+            encoded = [r[0] for r in results]
+            if expected is None:
+                expected = encoded
+                for (label, pixels), image in zip(frames, expected, strict=True):
+                    row = remaining.pop((group, name, label), None)
+                    if (not row or run.digest(pixels) != row["input_sha256"]
+                            or run.digest(image) != row["shift_sha256"]):
+                        raise ValueError((group, name, label, "changed input or Shift 8 PNG"))
+                    png.write_bytes(image)
+                    if run.invoke("image-png", "decode", dims, 6, png)[0] != pixels:
+                        raise ValueError("changed pixels")
+            if encoded != expected:
+                raise ValueError((group, name, driver, "changed PNG"))
+    if not count or remaining:
+        raise ValueError("missing comparisons")
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--recovery", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--recovery", action="store_true")
+    mode.add_argument("--emission", action="store_true", help="replay archived Shift 8 inputs and digests")
     parser.add_argument("--report")
     parser.add_argument("--timings", nargs="+", help="group matched CPU observations by stripe decisions")
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
+    if args.emission and args.report:
+        parser.error("--emission requires the source images and uses the archived reference")
     if args.report:
         rows = list(read(args.report))
         report(rows, args.recovery)
@@ -162,18 +210,19 @@ def main():
         parser.error("--timings requires a decision report")
     if not all((args.photos, args.extra, args.unseen)):
         parser.error("supply all image directories")
+    inputs = images(args.photos, args.extra, args.unseen)
+    if args.emission:
+        reference = Path(__file__).resolve().parents[1] / "results/recovery-choices.csv.gz"
+        with tempfile.TemporaryDirectory() as tmp:
+            print(check_emission(Path(tmp), inputs, read(str(reference))), "identical Shift 8 PNGs per build")
+        return
     drivers = (*RECOVERY_PATHS, "undiscounted") if args.recovery else DRIVERS
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["group", "image", "set", "input_sha256", "original", *drivers,
                      *(d+"_sha256" for d in drivers), "choices"])
     with tempfile.TemporaryDirectory() as tmp:
-        for group, name, dims, raw in images(args.photos, args.extra, args.unseen):
-            pitch = dims[0]*dims[2]
-            flipped = b"".join(raw[i:i+pitch] for i in range(len(raw)-pitch, -1, -pitch))
-            frames = list(zip(SETS, (raw, flipped, repeated(dims, raw)), strict=True))
-            if args.recovery:
-                frames.append(("mirrored", mirror(dims, raw)))
-            for label, frame in frames:
+        for group, name, dims, raw in inputs:
+            for label, frame in related(dims, raw, args.recovery):
                 writer.writerow([group, name, label, run.digest(frame), *check(Path(tmp), dims, frame, args.recovery)])
 
 

@@ -9,6 +9,7 @@ import unittest
 from cost_study import windows
 from measure_team import EMISSION, EMISSION_DRIVERS, command, placement
 from series import invoke, run
+from shortening_study import check_emission, related
 from team_report import summarize
 from test_lanes import retry_frame
 from test_shift import lengths, patterned
@@ -52,6 +53,26 @@ class Emission(unittest.TestCase):
             self.compare((w, h, c), 8, frames + [frames[1]])
         dims, retry = retry_frame()
         self.compare(dims, 2, [retry, bytes(len(retry)), retry])
+
+    def test_archived_comparisons(self):
+        dims = 342, 512, 3
+        raw = random.Random(8256).randbytes(342*512*3)
+        inputs = [("photos", "sample", dims, raw)]
+        rows = []
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "raw"
+            for label, pixels in related(dims, raw, True):
+                path.write_bytes(pixels)
+                png = run.invoke("stripes-shift", "encode", dims, 8, path, 2)[0]
+                rows.append(dict(group="photos", image="sample", set=label,
+                                 input_sha256=run.digest(pixels), shift_sha256=run.digest(png)))
+            self.assertEqual(check_emission(folder, inputs, rows), 4)
+            for invalid in (rows + rows[:1], rows[:-1], [dict(rows[0], shift_sha256="bad"), *rows[1:]]):
+                with self.assertRaises(ValueError):
+                    check_emission(folder, inputs, invalid)
+            with self.assertRaisesRegex(ValueError, "missing comparisons"):
+                check_emission(folder, [], rows)
 
     def test_timing_and_output_identity(self):
         for trial in range(8):
