@@ -24,14 +24,35 @@ def read_image(proc, size):
     return bytes(data)
 
 
-def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=False):
-    """Return each PNG, its latency and the process RSS before and through that call."""
+def cpu_snapshot(pid):
+    """Read Linux scheduled runtime in ns while the driver waits at a frame gate."""
+    root = Path(f"/proc/{pid}/task")
+    return {t.name: int((t / "schedstat").read_text().split()[0]) for t in root.iterdir()}
+
+
+def cpu_delta(before, after):
+    if before.keys() != after.keys() or any(after[t] < value for t, value in before.items()):
+        raise ValueError("worker set or CPU counters changed unexpectedly")
+    elapsed = sum(after.values()) - sum(before.values())
+    if elapsed <= 0:
+        raise ValueError("missing CPU accounting")
+    return elapsed
+
+
+def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=False, cpu=False):
+    """Return PNG, latency and process RSS. CPU runs append an unscored trailer frame.
+
+    The caller appends a copy of the priming image. Workers can exit as
+    soon as they finish the last frame, losing their /proc counters.
+    """
     w, h, c = dims
     size = w * h * c
     if count < 1 or source.stat().st_size != count * size:
         raise ValueError("expected complete frames of one shape")
     if recycle and inplace:
         raise ValueError("choose one buffer policy")
+    if cpu and count < 2:
+        raise ValueError("CPU measurements need a trailing frame")
     op = "inplace" if inplace else "recycle" if recycle else "team"
     traced = driver == "stripes-lanes" and extra and extra[0] >= 10
     cmd = [run.BUILD / driver, op, *map(str, dims), str(arg), str(size), source, *map(str, extra), str(count)]
@@ -39,23 +60,33 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, bufsize=0 if traced else -1) as proc:
         try:
-            for _ in range(count):
+            for i in range(count):
+                sample = cpu and i < count - 1
                 ready = run.marker(proc)
                 if ready != b"ready\n":
                     raise RuntimeError((cmd, ready))
                 base = run.rss(proc.pid, "VmRSS")
+                if sample:
+                    before = cpu_snapshot(proc.pid)
+                    workers = min(arg, h) if driver.startswith("stripes-") else 1
+                    if len(before) != workers:
+                        raise ValueError("expected all workers at dispatch")
                 proc.stdin.write(b"1")
                 proc.stdin.flush()
                 ns, length = map(int, run.marker(proc).split())
                 # Keep diagnostic timing separate from the regular protocol.
                 # Unbuffered lines avoid hiding markers from select().
                 detail = tuple(int(run.marker(proc)) for _ in range(1 + min(arg, h))) if traced else ()
+                if sample:
+                    detail += (cpu_delta(before, cpu_snapshot(proc.pid)),)
                 peak = run.rss(proc.pid, "VmHWM")
                 if ns <= 0 or length <= 0:
                     raise ValueError((cmd, ns, length))
                 proc.stdin.write(b"2")
                 proc.stdin.flush()
                 results.append((read_image(proc, length), ns, base, peak, *detail))
+            if cpu and results.pop()[0] != results[0][0]:
+                raise ValueError("trailing frame changed output")
             extra, err = proc.communicate(timeout=60)
             if proc.returncode or extra or err:
                 raise RuntimeError((cmd, len(extra), err))

@@ -47,6 +47,9 @@ POLICIES = {"stripes-fixed": 0, "stripes-eager": 1, "stripes-selective": 2}
 GUARDED = {"guarded": LANES["lanes"] + [
     (f"inplace-guarded-{name.removeprefix('stripes-')}", 7) for name in POLICIES
 ]}
+WORKSPACE = {"workspace": WARM[:2] + [("inplace-guarded-fixed", 7)] + [
+    (f"inplace-workspace{mask}", 7) for mask in (0, 1, 2, 4, 8, 15)
+]}
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
 MASKS = {"cpu0-15": range(16), "cpu0-7": range(8), "cpu8-15": range(8, 16),
@@ -63,6 +66,8 @@ def binary(driver):
 
 
 def command(name):
+    if name.startswith("stripes-workspace"):
+        return "stripes-workspace", (int(name.removeprefix("stripes-workspace")),)
     if name.startswith("stripes-guarded-"):
         return "stripes-guarded", (POLICIES[name.replace("guarded-", "")],)
     if name in POLICIES:
@@ -118,9 +123,11 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
             # Prime every process with the same preceding image, distinct
             # from the first timed one. Never overlap two encodes.
             sequence = [names[-1], *names]
+            cpu = variants is WORKSPACE
+            frames = sequence + [sequence[0]] if cpu else sequence
             batch = folder / "batch"
             with batch.open("wb") as f:
-                for name in sequence:
+                for name in frames:
                     f.write((folder / name).read_bytes())
             for mode in order(list(variants), i):
                 if mode in MASKS:
@@ -132,26 +139,28 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
                     arg = n if name_of_binary.startswith("stripes-") else 6
                     if mode != "cold":
                         exe, extra = command(name_of_binary)
-                        calls = invoke(exe, dims, arg, batch, len(sequence), *extra,
+                        calls = invoke(exe, dims, arg, batch, len(frames), *extra,
                                        recycle=driver.startswith("recycle-"),
-                                       inplace=driver.startswith("inplace-"))
+                                       inplace=driver.startswith("inplace-"), cpu=cpu)
                     else:
                         calls = (run.invoke(driver, "encode", dims, arg, folder / name)
                                  for name in names)
                     for pos, (name, result) in enumerate(zip(
                             sequence if mode != "cold" else names, calls, strict=True),
                             start=int(mode == "cold")):
-                        png, ns, base, peak = result
+                        png, ns, base, peak, *metrics = result
                         digest = run.digest(png)
                         if digest != expected[name, name_of_binary, n]:
                             raise ValueError((name, driver, n, "output changed"))
                         writer.writerow((mode, driver, n, i+1, pos, name, *dims, ns, base, peak,
-                                         len(png), sources[name], digest))
+                                         len(png), sources[name], digest, *metrics))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--workspace", action="store_const", const=WORKSPACE, dest="variants",
+                       help="pair worker-local storage variants and sample scheduled CPU time")
     study.add_argument("--guarded", action="store_const", const=GUARDED, dest="variants",
                        help="pair all three row schedules with the noise check")
     study.add_argument("--lanes", action="store_const", const=LANES, dest="variants",
@@ -184,7 +193,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile(
             "w", dir=args.output.parent, newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(FIELDS)
+        writer.writerow(FIELDS + (("cpu_ns",) if args.variants is WORKSPACE else ()))
         try:
             measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD)
         finally:

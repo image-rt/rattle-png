@@ -44,6 +44,22 @@ def predict(raw, dims, n, policy):
     return sizes
 
 
+def retry_frame():
+    # Put zeros at the sampled positions and all three Paeth neighbors.
+    # The remaining bytes are incompressible even though the sample is flat.
+    dims = 512, 160, 3
+    pitch = dims[0] * dims[2]
+    half = dims[1] // 2
+    raw = bytearray(random.Random(23).randbytes(2 * half * pitch))
+    for i in range(1, half * (pitch + 1), 512):
+        y, x = divmod(i, pitch + 1)
+        if x > 3:
+            at = (half + y) * pitch + x - 1
+            for pos in (at, at - 3, at - pitch, at - pitch - 3):
+                raw[pos] = 0
+    return dims, bytes(raw)
+
+
 class Lanes(unittest.TestCase):
     def test_moving_cuts_and_frame_reuse(self):
         rng = random.Random(116)
@@ -80,18 +96,7 @@ class Lanes(unittest.TestCase):
                                     self.assertEqual(result, pixels)
 
     def test_guard_can_still_retry(self):
-        # Put zeros at the sampled positions and all three Paeth neighbors.
-        # The remaining bytes are incompressible even though the sample is flat.
-        dims = 512, 160, 3
-        pitch = dims[0] * dims[2]
-        half = dims[1] // 2
-        raw = bytearray(random.Random(23).randbytes(2 * half * pitch))
-        for i in range(1, half * (pitch + 1), 512):
-            y, x = divmod(i, pitch + 1)
-            if x > 3:
-                at = (half + y) * pitch + x - 1
-                for pos in (at, at - 3, at - pitch, at - pitch - 3):
-                    raw[pos] = 0
+        dims, raw = retry_frame()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "raw"
             path.write_bytes(raw)

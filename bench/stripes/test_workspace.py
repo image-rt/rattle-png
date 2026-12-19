@@ -1,0 +1,89 @@
+"""Exercise all worker storage combinations after --guarded and --workspace builds."""
+from contextlib import redirect_stdout
+from io import StringIO
+import math
+from pathlib import Path
+import random
+import tempfile
+import unittest
+
+from measure_team import WORKSPACE
+from series import cpu_delta, invoke, run
+from team_report import summarize
+from test_lanes import retry_frame
+from test_team_report import fixtures
+
+
+class Accounting(unittest.TestCase):
+    def test_cpu_delta(self):
+        self.assertEqual(cpu_delta({"1": 8, "2": 4}, {"2": 11, "1": 12}), 11)
+        for after in ({"1": 10}, {"1": 9, "3": 6}, {"1": 7, "2": 12}, {"1": 8, "2": 4}):
+            with self.assertRaises(ValueError):
+                cpu_delta({"1": 8, "2": 4}, after)
+
+    def test_workspace_report(self):
+        rows = [dict(r, cpu_ns=9_000_000 if not r["position"] else 2_000_000)
+                for r in fixtures(WORKSPACE)]
+        out = StringIO()
+        with redirect_stdout(out):
+            summarize(rows)
+            self.assertIn("| inplace-workspace15 | 2.000 | 4096 |", out.getvalue())
+            rows[-1]["output_sha256"] = "changed"
+            with self.assertRaisesRegex(ValueError, "changed output"):
+                summarize(rows)
+            del rows[-1]["cpu_ns"]
+            with self.assertRaisesRegex(ValueError, "missing CPU"):
+                summarize(rows)
+
+    def test_trailer_required_and_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "batch"
+            path.write_bytes(bytes(3))
+            with self.assertRaisesRegex(ValueError, "trailing frame"):
+                invoke("stripes-workspace", (1, 1, 3), 1, path, 1, 15, cpu=True, inplace=True)
+            path.write_bytes(bytes(5) + b"x")
+            with self.assertRaisesRegex(ValueError, "trailing frame changed"):
+                invoke("stripes-workspace", (1, 1, 3), 1, path, 2, 15, cpu=True, inplace=True)
+
+
+class Workspace(unittest.TestCase):
+    def test_retry_and_reuse(self):
+        dims, raw = retry_frame()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "raw"
+            # A short destination returns the workspace for the retry. Exercise
+            # both that path and the next frame with very different input.
+            path.write_bytes(raw + bytes(len(raw)) + raw)
+            expected = invoke("stripes-guarded", dims, 2, path, 3, 0, inplace=True)
+            reused = invoke("stripes-workspace", dims, 2, path, 3, 15, inplace=True)
+            self.assertEqual([r[0] for r in reused], [r[0] for r in expected])
+
+    def test_restarting_all_buffers(self):
+        rng = random.Random(837)
+        with tempfile.TemporaryDirectory() as tmp:
+            path, batch, image = (Path(tmp) / f for f in ("raw", "batch", "png"))
+            for dims, workers in [((1, 1, 3), 7), ((32, 15, 4), 1),
+                                  ((301, 175, 3), 3), ((513, 229, 4), 7)]:
+                size = math.prod(dims)
+                noise = rng.randbytes(size)
+                frames = [noise, bytes(size), bytes(i % 239 for i in range(size)), noise]
+                expected = []
+                for raw in frames:
+                    path.write_bytes(raw)
+                    png = run.invoke("stripes-guarded", "encode", dims, workers, path, 0)[0]
+                    rows = run.invoke("rattle-png", "filter", dims, 6, path)[0]
+                    self.assertEqual(run.residuals(png, dims), rows)
+                    image.write_bytes(png)
+                    self.assertEqual(run.invoke("image-png", "decode", dims, 6, image)[0], raw)
+                    expected.append(png)
+                batch.write_bytes(b"".join(frames + frames[:1]))
+                for mask in range(16):
+                    with self.subTest(dims=dims, workers=workers, mask=mask):
+                        calls = invoke("stripes-workspace", dims, workers, batch, len(frames) + 1,
+                                       mask, inplace=True, cpu=True)
+                        self.assertEqual([r[0] for r in calls], expected)
+                        self.assertTrue(all(r[4] > 0 for r in calls))
+
+
+if __name__ == "__main__":
+    unittest.main()

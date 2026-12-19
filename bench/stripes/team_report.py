@@ -7,7 +7,7 @@ import sys
 
 from measure_team import (
     AFFINITY, BALANCED, BUDGET, GUARDED, HISTORY, INPLACE, KEYS, LANES, MAJORITY, MEMORY,
-    PHOTOS, STANDARD, binary,
+    PHOTOS, STANDARD, WORKSPACE, binary,
 )
 
 
@@ -24,7 +24,8 @@ def summarize(rows):
             else:
                 studies = {"memory": MEMORY, "balanced": BALANCED, "keys": KEYS,
                            "budget": BUDGET, "inplace": INPLACE, "history": HISTORY,
-                           "majority": MAJORITY, "lanes": LANES, "guarded": GUARDED}
+                           "majority": MAJORITY, "lanes": LANES, "guarded": GUARDED,
+                           "workspace": WORKSPACE}
                 variants = studies.get(mode, STANDARD)
         name, i, pos = r["image"], int(r["round"]), int(r["position"])
         dims = tuple(int(r[k]) for k in ("width", "height", "channels"))
@@ -32,11 +33,13 @@ def summarize(rows):
             raise ValueError("unexpected variant or image")
         if min(int(r[k]) for k in ("ns", "bytes", "peak_kib", "base_kib")) <= 0:
             raise ValueError("invalid measurement")
+        if mode == "workspace" and int(r.get("cpu_ns", 0)) <= 0:
+            raise ValueError("missing CPU time")
         source = dims, r["input_sha256"]
         if inputs.setdefault(name, source) != source:
             raise ValueError("changed input")
         identity = binary(driver).replace("stripes-guarded-", "stripes-")
-        if identity == "stripes-fixed":
+        if identity == "stripes-fixed" or identity.startswith("stripes-workspace"):
             identity = "stripes-majority4"
         key = name, identity if identity.startswith("stripes-") else "serial", n
         output = int(r["bytes"]), r["output_sha256"]
@@ -58,7 +61,9 @@ def summarize(rows):
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
               "Bytes | Growth | ≤1% | Both | Max MiB | Worst growth |")
         print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        cpu_rows = []
         for driver, n in drivers:
+            cpu, rss = defaultdict(list), []
             times, peaks, sizes = defaultdict(list), [], {}
             for dims, names in groups.items():
                 for i in rounds:
@@ -75,8 +80,13 @@ def summarize(rows):
                         r = batch[j]
                         if mode == "cold":
                             peaks.append(int(r["peak_kib"]))
+                        if mode == "workspace":
+                            cpu[r["image"]].append(int(r["cpu_ns"]))
+                            rss.append(int(r["base_kib"]))
                         times[r["image"]].append(int(r["ns"]))
                         sizes[r["image"]] = int(r["bytes"])
+            if cpu:
+                cpu_rows.append((driver, mean(map(median, cpu.values())), median(rss)))
             typical = {name: median(vals) for name, vals in times.items()}
             ns = mean(typical.values())
             values = sorted(x for vals in times.values() for x in vals)
@@ -95,6 +105,12 @@ def summarize(rows):
                   f"{ratio} | {median(peaks)/1024:.2f} | {mean(sizes.values()):,.0f} | "
                   f"{rel:+.2%} | {len(within)} | {both} | {max(peaks)/1024:.3f} | {worst:+.3%} |")
         print()
+        if cpu_rows:
+            print("| Build | CPU ms/frame | Median RSS before warm call (KiB) |")
+            print("|---|---:|---:|")
+            for name, cost, base in cpu_rows:
+                print(f"| {name} | {cost/1e6:.3f} | {base:g} |")
+            print()
 
 
 def pool(sweeps):
