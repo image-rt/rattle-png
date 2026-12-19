@@ -7,6 +7,7 @@ import random
 import tempfile
 import unittest
 
+from index_study import SCHEDULES, report
 from measure_team import DISPATCH, DISPATCH_CODES, POOLS, POOL_WIDTHS, command, placement
 from series import invoke, max_wait
 from team_report import p95, summarize
@@ -102,6 +103,19 @@ class Dispatch(unittest.TestCase):
                         self.assertEqual(len(a), 6 + 2*n)
                         self.assertLessEqual(a[4], a[5])
                         self.assertLessEqual(a[5], a[1])
+
+    def test_stress_report_checks_all_schedules(self):
+        ref = dict(group="photos", image="sample", input_sha256="a", output_sha256="png",
+                   policy="fixed", original=100, bytes=100)
+        variants = [(d, 8) for d in ("stripes-shift8", *SCHEDULES)]
+        rows = [dict(ref, group=g, shape="9x8x3", position=0, driver=d, workers=n, peak_kib=8000)
+                for d, n in variants for g in ("photos", "cycle", "reverse", "mixed", "noise", "portrait")]
+        with redirect_stdout(StringIO()):
+            report(rows, [ref], variants)
+            for driver in SCHEDULES:
+                changed = [dict(row, bytes=101) if row["driver"] == driver else row for row in rows]
+                with self.assertRaisesRegex(ValueError, "changed PNG"):
+                    report(changed, [ref], variants)
 
     def test_identical_png_required_across_schedules(self):
         for matrix in (DISPATCH, POOLS):

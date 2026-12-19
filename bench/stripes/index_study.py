@@ -9,7 +9,9 @@ import sys
 import tempfile
 
 from history_study import images
-from measure_team import DISPATCH_CODES, INDEX, PROBE_BINARIES, SHIFT_CODES, SHIFTS, TUNING, binary, command
+from measure_team import (
+    DISPATCH_CODES, INDEX, POOL_WIDTHS, PROBE_BINARIES, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
+)
 from series import invoke, run
 from team_report import read
 from workspace_study import LONG, SYNTHETIC, batches
@@ -18,6 +20,7 @@ VARIANTS = [(command(binary(d))[0], n) for d, n in INDEX["index"][2:]] + [("stri
 STABLE = [(binary(d), n) for d, n in TUNING["tuning"][2:]]
 PROBES = [(d, 8) for d in PROBE_BINARIES]
 SHIFT_VARIANTS = [(binary(d), n) for d, n in SHIFTS["shifts"][2:]]
+SCHEDULES = (*DISPATCH_CODES, *POOL_WIDTHS)
 REFERENCE = Path(__file__).resolve().parents[1] / "results/lanes-sizes.csv"
 
 
@@ -42,12 +45,13 @@ def measure(folder, grouped, writer, variants=VARIANTS):
     checked = set()
     writer.writerow(["group", "image", "shape", "position", "input_sha256", "driver", "workers",
                      "output_sha256", "bytes", "peak_kib"])
-    for group, dims, frames in sequences(grouped):
+    for trial, (group, dims, frames) in enumerate(sequences(grouped)):
         batch.write_bytes(b"".join(raw for _, raw in frames))
         hashes = [run.digest(raw) for _, raw in frames]
         for driver, n in variants:
-            exe, args = command(driver) if driver in SHIFT_CODES or driver in DISPATCH_CODES else (driver, (1,))
-            calls = invoke(exe, dims, n, batch, len(frames), *args, inplace=True)
+            exe, args = command(driver) if driver in SHIFT_CODES or driver in SCHEDULES else (driver, (1,))
+            calls = invoke(exe, dims, n, batch, len(frames), *args, inplace=True,
+                           cores=placement(driver, trial))
             for i, ((name, raw), (png, _, _, peak)) in enumerate(zip(frames, calls, strict=True)):
                 digest = run.digest(png)
                 key = dims, hashes[i], digest
@@ -77,7 +81,7 @@ def report(rows, reference, variants=VARIANTS):
         output = r["output_sha256"], size
         full = driver in ("stripes-packed", "stripes-handoff")
         policy = "stable" if driver in PROBE_BINARIES else driver
-        if driver in DISPATCH_CODES:
+        if driver in SCHEDULES:
             policy = "stripes-shift8"
         key = r["shape"], source, n, "full" if full else policy
         if outputs.setdefault(key, output) != output:
@@ -106,6 +110,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pools", action="store_true", help="check Shift 8 under different CPU assignments")
     mode.add_argument("--dispatch", action="store_true", help="require identical PNGs across wakeup groups")
     mode.add_argument("--shifts", action="store_true", help="test partial transfers from stripes two and three")
     mode.add_argument("--probes", action="store_true", help="require identical PNGs for all match probes")
@@ -114,6 +119,8 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
+    if args.pools:
+        variants = [(d, 8) for d in ("stripes-shift8", *POOL_WIDTHS)]
     if args.dispatch:
         variants = [(d, 8) for d in ("stripes-shift8", *DISPATCH_CODES)]
     if args.shifts:
