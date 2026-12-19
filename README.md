@@ -258,6 +258,14 @@ reached 8,132 KiB on extended inputs. All 24 Kodak files stayed
 within 1% growth, as did 50 of 52 files overall. Seven workers with
 packed costs retained the prior output and peaked at 7,780 KiB.
 
+Choosing [one DEFLATE prefix per stripe](bench/results/stable.md)
+kept **52 of 52 tuning files within 1% growth** and peaked at
+**8,120 KiB** with eight workers. After flipping each image vertically,
+50 of 52 stayed within the limit. In a heavily loaded 48-round run,
+the change reduced wall time from 7.657 to 6.963 ms and CPU time by
+2.5% against the previous eight-worker build. That run reached 2.37×
+over warmed v0.1.0. The 12× target remains open.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

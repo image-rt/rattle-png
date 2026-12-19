@@ -705,7 +705,7 @@ Build the usual serial controls, `--handoff`, `--cost quads` and
 for the requested user-space events on the host.
 
 ```sh
-for variant in shared fused smallindex alternating; do
+for variant in shared fused smallindex alternating stable; do
     python3 bench/stripes/build.py --layout "$variant"
 done
 python3 bench/stripes/build.py --layout packed --check-proof
@@ -726,4 +726,47 @@ taskset -c 0-15 python3 bench/stripes/cost_study.py --layout \
     --photos /path/to/kodak --rounds 12 > .work/layout-hw.csv
 taskset -c 0-15 python3 bench/stripes/cost_study.py --layout --cache \
     --photos /path/to/kodak --rounds 12 > .work/layout-cache.csv
+```
+
+## One prefix per stripe
+
+[Stable](stable.rt) samples one byte every 64 bytes after the first
+filter tag. It excludes the 4 KiB history. Each absolute signed
+residual contributes at most 16. A mean below 5 selects a five-byte
+prefix. Otherwise a mean below 8 with fewer than 1/16 zero samples
+selects four bytes. The remaining stripes use three bytes.
+
+The [planner change](layout/stable.patch) avoids relinking when both
+prefixes are identical and the secondary table is disabled. Each
+worker keeps its previous 15- or 16-bit hash width. Rattle checks
+the prefix range and arithmetic. The proof suite also rejects a
+six-byte result from the new selector. Compression ratio, peak
+memory and concurrency remain empirical. See the [results](../results/stable.md).
+
+Start from the same handoff prerequisites and input directories as
+the layout study. These AVX-512 builds consume writable pixels. The
+three fixed builds are controls for checking the complete stripe
+IDATs. The `--unseen` directory is the earlier wallpaper set, now
+included in tuning. The timing report uses a 12× threshold for this
+study and retains 10× for the earlier studies.
+
+```sh
+for variant in alternating fixed3 fixed4 fixed5; do
+    python3 bench/stripes/build.py --layout "$variant"
+done
+python3 bench/stripes/build.py --layout stable --check-proof
+python3 bench/stripes/test_stable.py
+for id in a b c d; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --tuning \
+        --photos /path/to/kodak --rounds 12 --output ".work/stable-$id.csv"
+done
+taskset -c 0-15 python3 bench/stripes/index_study.py --tuning \
+    --photos /path/to/kodak --extra /path/to/medium \
+    --unseen /path/to/reserved-jpegs > .work/stable-sizes.csv
+python3 bench/stripes/stable_study.py --photos /path/to/kodak \
+    --extra /path/to/medium --unseen /path/to/reserved-jpegs > .work/stable-keys.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --tuning \
+    --photos /path/to/kodak --rounds 8 > .work/stable-hw.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --tuning --cache \
+    --photos /path/to/kodak --rounds 8 > .work/stable-cache.csv
 ```
