@@ -12,6 +12,10 @@ from test_png import scanlines
 
 
 class Stripes(unittest.TestCase):
+    driver = "stripes"
+    serial = "rattle-png"
+    level = 6
+
     def check_boundaries(self, image, dims, n, rows):
         # Each interior IDAT must end exactly at a complete scanline boundary
         # and leave the same zlib reader ready to continue with the next stripe.
@@ -41,14 +45,14 @@ class Stripes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             raw, png = Path(tmp) / "pixels", Path(tmp) / "out.png"
             raw.write_bytes(pixels)
-            serial = run.invoke("rattle-png", "encode", dims, 6, raw)[0]
+            serial = run.invoke(self.serial, "encode", dims, self.level, raw)[0]
             rows = run.residuals(serial, dims)
             self.assertEqual(run.invoke("rattle-png", "filter", dims, 6, raw)[0], rows)
             if reference is not None:
                 self.assertEqual(rows, reference)
             for n in workers:
                 with self.subTest(dims=dims, workers=n):
-                    result = run.invoke("stripes", "encode", dims, n, raw)[0]
+                    result = run.invoke(self.driver, "encode", dims, n, raw)[0]
                     if min(n, dims[1]) == 1:
                         self.assertEqual(result, serial)
                     else:
