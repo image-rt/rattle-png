@@ -927,3 +927,56 @@ for study in dispatch pools; do
     python3 bench/stripes/cost_study.py "--$study" --windows .work/"$study"-82*.csv
 done
 ```
+
+## Trying a shorter DEFLATE match
+
+The [shortening experiment](../results/shortening.md) varies which
+candidates the wide planner prices at ordinary positions. Every build
+uses the Shift 8 cuts. The original planner tries a literal, the full
+match and a match one byte shorter. Special covering steps and the
+scalar planner retain their existing behavior.
+
+* [Whole](layout/whole.patch) omits the shorter candidate. That removes
+  a suffix lookup, a price adjustment and the 256-word adjustment table.
+* [Whole4](layout/whole4.patch) additionally checks four cover bits at
+  once. If any is set, the loop processes the rightmost position on its
+  own before attempting another group. Whole and Whole4 must agree
+  byte for byte.
+* [Smooth](layout/smooth.patch) reuses the existing prefix sample.
+  Starting after the first filter tag, it samples every 64th filtered
+  byte of the stripe, excluding history. Interpret the bytes as signed,
+  take absolute values and cap each at 16. If the mean is strictly
+  below four, use Whole for ordinary wide positions. Other stripes
+  retain both match lengths. Smooth keeps space for both paths.
+  Rattle checks that a simplified stripe belongs to the five-byte
+  prefix class. The negative test raises the threshold from four to
+  six. The check does not prove a file size or latency bound.
+
+Use the same fixed Paeth level 6 controls and CPU layout as the
+[placement study](#worker-wakeup-and-cpu-placement). The latency
+and memory runs assign two tasks per four cores to every parallel
+driver. The separate Linux perf runs inherit CPUs 0–15 for all tasks.
+The label `stripes-pool4` identifies the Shift 8 control in both CSV
+formats. Hardware counters include startup and I/O and use landscape
+images only.
+
+```sh
+python3 bench/stripes/build.py --shift
+python3 bench/stripes/build.py --shortening whole
+python3 bench/stripes/build.py --shortening whole4
+python3 bench/stripes/build.py --shortening smooth --check-proof
+python3 bench/stripes/test_shortening.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/index_study.py --shortening "${inputs[@]}" > .work/shortening-sizes.csv
+taskset -c 0-15 python3 bench/stripes/shortening_study.py "${inputs[@]}" > .work/shortening-choices.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --shortening --rounds 8 \
+    --photos /path/to/kodak > .work/shortening-hw.csv
+for seed in 8234 8235 8236 8237; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --shortening --waits --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/shortening-$seed.csv"
+done
+python3 bench/stripes/team_report.py .work/shortening-823[4-7].csv
+python3 bench/stripes/cost_study.py --shortening --windows .work/shortening-823[4-7].csv
+python3 bench/stripes/shortening_study.py --report .work/shortening-choices.csv \
+    --timings .work/shortening-823[4-7].csv
+```

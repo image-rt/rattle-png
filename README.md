@@ -288,6 +288,13 @@ Two workers sharing four cores reduced mean latency in all 12
 rotations and P95 in 10. No placement sustained 13× over warmed
 v0.1.0. All produced identical Shift 8 PNGs.
 
+[Skipping shorter DEFLATE matches](bench/results/shortening.md)
+cut pooled encode time by 10.6% with Whole4, but five of 52 files
+exceeded the 1% growth limit. Smooth applied the change selectively
+and saved 3.3% CPU time with all 52 originals within the limit.
+It improved elapsed time by 0.7% and added two size misses on
+derived images. Both paths remain experimental.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
