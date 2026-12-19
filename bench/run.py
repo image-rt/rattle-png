@@ -195,13 +195,19 @@ def main():
         parser.error("expected positive rounds")
     os.sched_setaffinity(0, {args.cpu})
     print(f"CPU {args.cpu}, level {args.level}, {args.rounds} rounds", flush=True)
-    with tempfile.TemporaryDirectory() as tmp, args.output.open("x", newline="") as f:
+    if args.output.exists():
+        parser.error(f"output already exists {args.output}")
+    # Publish only a complete run. A truncated corpus can look like a valid smaller one.
+    with tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile(
+        "w", dir=args.output.parent, newline=""
+    ) as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(FIELDS)
         for group, name, dims, pixels in cases(args.smoke, args.photos):
             print(group, name, dims, flush=True)
             writer.writerows(measure(group, name, dims, pixels, args.level, args.rounds, Path(tmp)))
-            f.flush()
+        f.flush()
+        os.link(f.name, args.output)
 
 
 if __name__ == "__main__":
