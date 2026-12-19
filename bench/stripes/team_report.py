@@ -73,7 +73,7 @@ def summarize(rows):
     if set(inputs) != PHOTOS or rounds != set(range(1, len(rounds) + 1)):
         raise ValueError("expected complete photos and consecutive rounds")
     shift_modes = ("shifts", "dispatch", "pools", "shortening", "recovery", "emission", "combined",
-                   "carry", "tokens", "writes", "reach", "settle")
+                   "carry", "tokens", "writes", "reach", "settle", "adjacent")
     for mode, drivers in variants.items():
         precision = 5 if mode in ("probes", *shift_modes) else 2
         goal = 12 if mode in ("tuning", "probes", *shift_modes) else 10

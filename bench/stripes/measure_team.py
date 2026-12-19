@@ -142,12 +142,16 @@ SETTLE_DRIVERS = ("stripes-singlewrite", "stripes-roll8", "stripes-plain4", "str
 SETTLE = {"settle": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in SETTLE_DRIVERS
 ]}
+ADJACENT_DRIVERS = ("stripes-singlewrite", "stripes-plain8", "stripes-staged", "stripes-expanded")
+ADJACENT = {"adjacent": WARM[:2] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in ADJACENT_DRIVERS
+]}
 SHIFT_IDENTICAL = frozenset((*EMISSION_DRIVERS, *COMBINED_DRIVERS, *CARRY_DRIVERS, *TOKEN_DRIVERS,
-                             *WRITE_DRIVERS, *REACH_DRIVERS, *SETTLE_DRIVERS))
+                             *WRITE_DRIVERS, *REACH_DRIVERS, *SETTLE_DRIVERS, *ADJACENT_DRIVERS))
 SHIFT_GROUPS = (SHORTEN_DRIVERS, RECOVERY_DRIVERS, EMISSION_DRIVERS, COMBINED_DRIVERS, CARRY_DRIVERS,
-                TOKEN_DRIVERS, WRITE_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS)
+                TOKEN_DRIVERS, WRITE_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS)
 SHIFT_BUILDS = frozenset(name for group in SHIFT_GROUPS for name in group)
-CPU_STUDIES = {"settle": SETTLE, "reach": REACH, "writes": WRITES, "tokens": TOKENS, "carry": CARRY,
+CPU_STUDIES = {"adjacent": ADJACENT, "settle": SETTLE, "reach": REACH, "writes": WRITES, "tokens": TOKENS, "carry": CARRY,
                "combined": COMBINED, "emission": EMISSION,
                "recovery": RECOVERY, "shortening": SHORTENING, "pools": POOLS, "dispatch": DISPATCH,
                "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
@@ -301,6 +305,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--adjacent", action="store_const", const=ADJACENT, dest="variants",
+                       help="compare adjacent suffix calculations with Plain 8 and Single Write")
     study.add_argument("--settle", action="store_const", const=SETTLE, dest="variants",
                        help="compare reverse loops with Single Write")
     study.add_argument("--reach", action="store_const", const=REACH, dest="variants",
@@ -378,7 +384,7 @@ def main():
     allowed = os.sched_getaffinity(0)
     if args.waits and not mode_uses_cpu(args.variants):
         parser.error("--waits requires a study with CPU timing")
-    pinned = (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY, TOKENS, WRITES, REACH, SETTLE)
+    pinned = (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY, TOKENS, WRITES, REACH, SETTLE, ADJACENT)
     if args.variants in pinned and allowed != set(range(16)):
         parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
     if args.variants is AFFINITY and not set(range(32)) <= allowed:
