@@ -33,10 +33,11 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
     if recycle and inplace:
         raise ValueError("choose one buffer policy")
     op = "inplace" if inplace else "recycle" if recycle else "team"
+    traced = driver == "stripes-lanes" and extra and extra[0] >= 10
     cmd = [run.BUILD / driver, op, *map(str, dims), str(arg), str(size), source, *map(str, extra), str(count)]
     results = []
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as proc:
+                          stderr=subprocess.PIPE, bufsize=0 if traced else -1) as proc:
         try:
             for _ in range(count):
                 ready = run.marker(proc)
@@ -46,12 +47,15 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
                 proc.stdin.write(b"1")
                 proc.stdin.flush()
                 ns, length = map(int, run.marker(proc).split())
+                # Keep diagnostic timing separate from the regular protocol.
+                # Unbuffered lines avoid hiding markers from select().
+                detail = tuple(int(run.marker(proc)) for _ in range(1 + min(arg, h))) if traced else ()
                 peak = run.rss(proc.pid, "VmHWM")
                 if ns <= 0 or length <= 0:
                     raise ValueError((cmd, ns, length))
                 proc.stdin.write(b"2")
                 proc.stdin.flush()
-                results.append((read_image(proc, length), ns, base, peak))
+                results.append((read_image(proc, length), ns, base, peak, *detail))
             extra, err = proc.communicate(timeout=60)
             if proc.returncode or extra or err:
                 raise RuntimeError((cmd, len(extra), err))
