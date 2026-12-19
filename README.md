@@ -227,6 +227,13 @@ Across 96 Kodak rounds this build reached **8.85×** over warmed v0.1.0,
 compared with **8.48×** for the previous reserved build. Only one of
 four runs reached 10×.
 
+The [worker handoff study](bench/results/handoff.md) removed the
+second team barrier. The unpinned implementation beat the previous
+driver in all six Kodak sweeps, reaching **2.87–9.75×** over warmed
+v0.1.0 as host load varied. Mixed inputs peaked at **8,120 KiB**.
+All 52 PNGs matched. Pinning workers helped in the busier runs
+and hurt in the first two, so it remains an experimental option.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

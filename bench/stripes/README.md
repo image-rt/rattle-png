@@ -505,3 +505,58 @@ an undersized lookup table in these two builds. The other five
 negative checks and the DEFLATE postconditions remain in place.
 Tests cover part boundaries, 16-bit index wraparound, retries and
 all 16 reuse masks. PNG identity and the memory target are empirical.
+
+## Worker placement and result handoff
+
+The [handoff study](../results/handoff.md) keeps the [lean](#direct-match-lookup-and-smaller-deflate-buffers)
+encoder, seven workers, fixed row ranges, mask 15 and one contiguous
+PNG. Build the lean and earlier sequence controls first. The placement
+commands assume CPUs 0–7 and 8–15 are two L3 groups with distinct
+physical cores. Check `lscpu -e=CPU,CORE,CACHE` before interpreting
+these host-specific measurements.
+
+```sh
+python3 bench/stripes/build.py --handoff --check-proof
+python3 bench/stripes/test_handoff.py
+for id in a b e f; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --placement \
+        --photos /path/to/kodak --rounds 16 --output ".work/placement-$id.csv"
+done
+for id in c d; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --handoff \
+        --photos /path/to/kodak --rounds 30 --output ".work/handoff-$id.csv"
+done
+taskset -c 0-15 python3 bench/stripes/handoff_study.py \
+    --photos /path/to/kodak --rounds 16 > .work/handoff-trace.csv
+taskset -c 0-15 python3 bench/stripes/workspace_study.py --handoff --timed \
+    --photos /path/to/kodak --extra /path/to/other-jpegs \
+    --unseen /path/to/reserved-jpegs --rounds 8 > .work/handoff-transitions.csv
+```
+
+In `stripes-handoff inplace` the integer after the input path selects
+the completion policy. Code 0 waits at a second barrier after the work.
+Code 1 lets the caller collect the stripes in order as soon as each
+result is ready. Adding 10 enables diagnostic timestamps. The stress
+CSV calls this argument `mask` for compatibility with the workspace
+study. The `encode` operation uses the fixed serial reference.
+
+Each worker locks its result slot before the dispatch barrier, publishes
+its piece, releases the lock and can then approach the next barrier.
+The next frame uses the opposite slot. A worker cannot get two frames
+ahead because the caller must collect all pieces and join the next
+dispatch first. Workers never hold another worker's output lock while
+waiting to publish. The caller takes one result at a time and still
+assembles the complete PNG before reporting elapsed time.
+
+The per-thread affinity code runs in the Linux benchmark harness at
+the first ready marker. It affects only the child process, checks
+each assignment and uses only CPUs from the inherited mask. The
+caller gets the first CPU of the layout, with other thread IDs taken
+in numeric order. Each layout rotates the starting CPU by one per
+round. The same L3 layout stays within that group. The split layout
+alternates groups. CPU assignment is outside the encode timer.
+
+The six negative proof checks from `--lean` still apply. Tests cover
+single-frame termination, alternating slots, retries, thread counts
+above the image height and repeated runs across both protocols. The
+slot protocol itself has no formal deadlock or progress proof.
