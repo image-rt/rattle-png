@@ -56,6 +56,26 @@ class Photo(unittest.TestCase):
                 self.assertLess(size["carry"], size["seeded"])
                 self.assertLess(size["carry"], length * 2)
 
+    def test_adaptive_recovery_across_sample_alignments(self):
+        # Cover every alignment relative to an eight-byte step, plus large
+        # periods that cannot be reached by sampling only two adjacent keys.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "period"
+            for length in (*range(14960, 14968), 16010, 32011, 32768):
+                raw = random.Random(length).randbytes(length) * 8
+                path.write_bytes(raw)
+                with self.subTest(length=length):
+                    data = run.invoke("adaptive", "compress", (1, 1, 3), 6, path)[0]
+                    self.assertEqual(zlib.decompress(data), raw)
+                    self.assertLess(len(data), 2 * length)
+
+    def test_adaptive_transitions(self):
+        rng = random.Random(383)
+        # Leave dense probing, cross a token-buffer flush, then encounter
+        # another period after the original window has expired.
+        prefix, suffix = rng.randbytes(5101), rng.randbytes(14961)
+        self.check_stream(prefix * 20 + rng.randbytes(98304) + suffix * 10)
+
     def test_short_distances_on_flat_regions(self):
         # These ramps have long runs of zero residuals. A probe at the last
         # matched byte should avoid reusing a long distance on every copy.
