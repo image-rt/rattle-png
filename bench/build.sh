@@ -8,9 +8,9 @@ fi
 build=.work/bench
 mkdir -p "$build"
 "$bazel_bin" build //bench:driver
-cp bazel-bin/bench/driver "$build/rattle-png"
+install -m 755 bazel-bin/bench/driver "$build/rattle-png"
 cargo build --release --locked --manifest-path bench/rust/Cargo.toml --target-dir "$build/cargo"
-cp "$build/cargo/release/image-png" "$build/image-png"
+install -m 755 "$build/cargo/release/image-png" "$build/image-png"
 
 if [[ ! -f $build/spng.tar.gz ]]; then
     curl -fsSL https://codeload.github.com/randy408/libspng/tar.gz/refs/tags/v0.7.4 \

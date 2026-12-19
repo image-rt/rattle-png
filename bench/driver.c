@@ -82,7 +82,6 @@ static void consume(png_structp png, png_bytep data, size_t n) {
 }
 
 static buffer convert(int encode, unsigned w, unsigned h, unsigned c, int level, buffer in) {
-    int color = c == 3 ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGBA;
     size_t stride = (size_t)w * c;
     png_structp png = encode ? png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL)
                              : png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
@@ -90,6 +89,7 @@ static buffer convert(int encode, unsigned w, unsigned h, unsigned c, int level,
     png_infop info = png_create_info_struct(png);
     assert(info);
     if (setjmp(png_jmpbuf(png))) exit(1);
+    int color = c == 3 ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGBA;
     if (encode) {
         sink dst = {0};
         png_set_write_fn(png, &dst, append, NULL);
