@@ -40,6 +40,23 @@ class Photo(unittest.TestCase):
             self.check_stream((pattern * (131072 // distance + 1))[:131072])
         self.check_stream((rng.randbytes(8192) + bytes(8192)) * 16)
 
+    def test_short_distances_on_flat_regions(self):
+        # These ramps have long runs of zero residuals. A probe at the last
+        # matched byte should avoid reusing a long distance on every copy.
+        dims = (256, 192, 4)
+        pixels = run.gradient(*dims[:2])
+        expected = scanlines(pixels, *dims, [4])
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "pixels"
+            raw.write_bytes(pixels)
+            sizes = {}
+            for policy in ("quick", "stride", "phased", "seeded"):
+                image = run.invoke(policy, "encode", dims, 6, raw)[0]
+                self.assertEqual(run.residuals(image, dims), expected)
+                sizes[policy] = len(image)
+            self.assertLess(sizes["stride"], sizes["quick"])
+            self.assertLess(sizes["seeded"], sizes["phased"])
+
     def test_png(self):
         rng = random.Random(92)
         with tempfile.TemporaryDirectory() as tmp:
