@@ -2,7 +2,9 @@
 import argparse
 from collections import defaultdict
 import csv
+import math
 from pathlib import Path
+import random
 import sys
 import tempfile
 
@@ -16,12 +18,28 @@ VARIANTS = [(command(binary(d))[0], n) for d, n in INDEX["index"][2:]] + [("stri
 REFERENCE = Path(__file__).resolve().parents[1] / "results/lanes-sizes.csv"
 
 
+def sequences(grouped):
+    yield from batches(grouped, extended=True)
+    # Include the taller shape with a full-range random frame and
+    # successively larger alphabets to exercise block and output reuse.
+    dims = (512, 768, 3)
+    photos = grouped["photos", dims]
+    if not photos:
+        raise ValueError("need portrait Kodak frames")
+    size = math.prod(dims)
+    noise = random.Random(16).randbytes(size)
+    patterns = [("black", bytes(size)), ("noise", noise), ("period", bytes(i % 243 for i in range(size)))]
+    for mask in (1, 3, 7, 15, 31, 63, 127):
+        patterns.append((f"mask{mask}", noise.translate(bytes(i & mask for i in range(256)))))
+    yield "portrait", dims, photos + patterns
+
+
 def measure(folder, grouped, writer):
     batch, out = folder / "batch", folder / "out.png"
     checked = set()
-    writer.writerow(["group", "image", "position", "input_sha256", "driver", "workers",
+    writer.writerow(["group", "image", "shape", "position", "input_sha256", "driver", "workers",
                      "output_sha256", "bytes", "peak_kib"])
-    for group, dims, frames in batches(grouped, extended=True):
+    for group, dims, frames in sequences(grouped):
         batch.write_bytes(b"".join(raw for _, raw in frames))
         hashes = [run.digest(raw) for _, raw in frames]
         for driver, n in VARIANTS:
@@ -34,7 +52,7 @@ def measure(folder, grouped, writer):
                     if run.invoke("image-png", "decode", dims, 6, out)[0] != raw:
                         raise ValueError((driver, n, name, "changed pixels"))
                     checked.add(key)
-                writer.writerow([group, name, i, hashes[i], driver, n, digest, len(png), peak])
+                writer.writerow([group, name, "x".join(map(str, dims)), i, hashes[i], driver, n, digest, len(png), peak])
 
 
 def report(rows, reference):
@@ -45,28 +63,29 @@ def report(rows, reference):
         group, image = r["group"], r["image"]
         source = r["input_sha256"]
         variant = driver, n = r["driver"], int(r["workers"])
-        sample = group, source, int(r["position"])
+        sample = group, r["shape"], int(r["position"])
         size, peak = int(r["bytes"]), int(r["peak_kib"])
         if min(size, peak) <= 0 or sample in seen[variant] or sample[-1] < 0:
             raise ValueError("invalid or duplicate measurement")
         seen[variant].add(sample)
-        if frames.setdefault(sample, image) != image:
+        if frames.setdefault(sample, (image, source)) != (image, source):
             raise ValueError("changed frame")
         output = r["output_sha256"], size
-        key = source, n, "full" if driver in ("stripes-packed", "stripes-handoff") else driver
+        full = driver in ("stripes-packed", "stripes-handoff")
+        key = r["shape"], source, n, "full" if full else driver
         if outputs.setdefault(key, output) != output:
             raise ValueError("changed PNG for the same index and stripe count")
         peaks[variant] = max(peaks[variant], peak)
-        if group in SYNTHETIC | LONG:
+        if group in SYNTHETIC | LONG | {"portrait"}:
             continue
         item = group, image
         ref = fixed[item]
         if ref["input_sha256"] != source:
             raise ValueError("changed input")
-        if n == 7 and key[-1] == "full" and output != (ref["output_sha256"], int(ref["bytes"])):
+        if n == 7 and full and output != (ref["output_sha256"], int(ref["bytes"])):
             raise ValueError("changed fixed PNG")
         sizes[variant][item] = size
-    if (set(seen) != set(VARIANTS) or not fixed or not (SYNTHETIC | LONG) <= {k[0] for k in frames}
+    if (set(seen) != set(VARIANTS) or not fixed or not (SYNTHETIC | LONG | {"portrait"}) <= {k[0] for k in frames}
             or any(seen[v] != frames.keys() or sizes[v].keys() != fixed.keys() for v in VARIANTS)):
         raise ValueError("incomplete measurements")
     print("driver workers peak_KiB within_1% aggregate_growth exceptions")

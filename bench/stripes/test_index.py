@@ -47,9 +47,9 @@ class Index(unittest.TestCase):
     def test_corpus_report_distinguishes_index_changes(self):
         ref = dict(group="photos", image="test", input_sha256="a", output_sha256="png",
                    policy="fixed", original=100, bytes=100)
-        rows = [dict(ref, group=g, position=0, driver=d, workers=n, peak_kib=7777,
+        rows = [dict(ref, group=g, shape="1x1x3", position=0, driver=d, workers=n, peak_kib=7777,
                      output_sha256=d if d in ("stripes-smallindex", "stripes-alternating") else "png")
-                for d, n in VARIANTS for g in ("photos", "cycle", "reverse", "mixed", "noise")]
+                for d, n in VARIANTS for g in ("photos", "cycle", "reverse", "mixed", "noise", "portrait")]
         with redirect_stdout(StringIO()):
             report(rows, [ref])
             with self.assertRaisesRegex(ValueError, "incomplete"):
