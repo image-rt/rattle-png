@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "driver",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//pngcodec",
+        "@rattle//library/std",
+    ],
+)

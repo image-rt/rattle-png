@@ -1,0 +1,38 @@
+//! Single in-memory call. The parent samples RSS at each handshake.
+#![targets("x86_64-linux")]
+
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::time::Instant;
+
+#[unconfined]
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let op = args.next().unwrap();
+    let w: u32 = args.next().unwrap().parse().unwrap();
+    let h: u32 = args.next().unwrap().parse().unwrap();
+    let c: u8 = args.next().unwrap().parse().unwrap();
+    let level: u8 = args.next().unwrap().parse().unwrap();
+    let size: usize = args.next().unwrap().parse().unwrap();
+    let path = args.next().unwrap();
+    let mut input = Vec::zeroed(size);
+    File::open(&path).unwrap().read_exact(&mut input).unwrap();
+
+    let mut gate = [0u8; 1];
+    eprintln!("ready");
+    io::stdin().read_exact(&mut gate).unwrap();
+    let start = Instant::now();
+    let out = match op.as_str() {
+        "encode" => pngcodec::encode(w, h, c, &input, 4, level).unwrap(),
+        "decode" => {
+            let image = pngcodec::decode(&input).unwrap();
+            assert!(image.width == w && image.height == h && image.channels == c);
+            image.pixels
+        }
+        _ => panic!(),
+    };
+    let elapsed = start.elapsed();
+    eprintln!("{} {}", elapsed.as_nanos(), out.len());
+    io::stdin().read_exact(&mut gate).unwrap();
+    io::stdout().write_all(&out).unwrap();
+}
