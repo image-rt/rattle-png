@@ -105,9 +105,12 @@ def check_final_flag(folder, bazel):
 
 def check_loop_bound(folder, bazel, flags, mode):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode == "smooth":
+    if mode in ("smooth", "rebate"):
         path = folder / "deflate/src/lib.rt"
-        marker, replacement = "(key, sum < samples * 4)", "(key, sum < samples * 6)"
+        if mode == "rebate":
+            marker, replacement = "7 * samples + 1", "11 * samples + 1"
+        else:
+            marker, replacement = "(key, sum < samples * 4)", "(key, sum < samples * 6)"
         function = "stripe_key"
         message = "Rejected full matches outside the five-byte prefix class"
     elif mode == "narrow":
@@ -339,7 +342,7 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
-    mode.add_argument("--shortening", choices=("smooth", "whole", "whole4"),
+    mode.add_argument("--shortening", choices=("smooth", "whole", "whole4", "shift4", "quarter", "rebate"),
                       help="vary when the reverse planner tries a match one byte shorter")
     mode.add_argument("--dispatch", action="store_true",
                       help="release the Shift workers through separate start barriers")
@@ -491,7 +494,12 @@ def main():
             subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/dispatch.patch"], check=True)
             binary = "stripes-dispatch"
         if args.shortening:
-            changes = ("whole", "whole4") if args.shortening == "whole4" else (args.shortening,)
+            changes = {
+                "shift4": ("whole4",),  # Only combine the four cover checks.
+                "whole4": ("whole", "whole4"),
+                "quarter": ("whole", "whole4", "quarter"),
+                "rebate": ("smooth", "rebate"),
+            }.get(args.shortening, (args.shortening,))
             for change in changes:
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{change}.patch"], check=True)
@@ -520,8 +528,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
-            if args.shortening == "smooth":
-                check_loop_bound(folder, bazel, flags, "smooth")
+            if args.shortening in ("smooth", "rebate"):
+                check_loop_bound(folder, bazel, flags, args.shortening)
             if args.probe == "narrow":
                 check_loop_bound(folder, bazel, flags, "narrow")
             if args.layout == "stable":

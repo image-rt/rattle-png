@@ -1,0 +1,38 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# planned.rt portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See ../cost/LICENSE.zstd.
+--- a/deflate/src/prices.rt
++++ b/deflate/src/prices.rt
+@@ -6,11 +6,12 @@
+ use blocks::{ALL, Blocks, NEAR, distance_extra, length_extra, length_symbol, log};
+
+ /// Where a table has the prices of lengths, of lengths from the greatest down, of distances by their
+-/// class. Those of literals come first.
++/// class, and of taking a byte off a length. Those of literals come first. Only a wide plan fills the last.
+ pub(crate) const LENGTHS: usize = 258;
+ pub(crate) const DOWN: usize = LENGTHS + 512;
+ pub(crate) const CLASSES: usize = DOWN + 259;
+-pub(crate) const PRICES: usize = CLASSES + 32;
++pub(crate) const SHORTER: usize = CLASSES + 32;
++pub(crate) const PRICES: usize = SHORTER + 256;
+
+ /// The price of a length that no match has.
+ pub(crate) const NEVER: u64 = 1 << 60;
+@@ -138,13 +139,16 @@
+             i += 1;
+         }
+         i = 0;
++        // Discount each distance by a quarter bit when the wide
++        // planner will omit its shorter match candidate.
++        let discount = 64u64 << 32;
+         'classes: while i < 32 {
+             let symbol = if i < 2 { 0 } else { i - 2 };
+             table[CLASSES + i] = price(
+                 far,
+                 self.lately[NEAR + symbol],
+                 distance_extra(symbol),
+-            ).wrapping_sub(i as u64);
++            ).wrapping_sub(discount).wrapping_sub(i as u64);
+             i += 1;
+         }
+     }
