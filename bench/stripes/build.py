@@ -56,6 +56,21 @@ def check_final_flag(folder, bazel):
     print("Rejected premature BFINAL in the stripe proof")
 
 
+def check_lead_count(folder, bazel, flags):
+    """An undersized table must fail the verified planner's preconditions."""
+    path = folder / "deflate/src/planned.rt"
+    source = path.read_text()
+    marker = "let lead_count = if has_short { 4 * PART } else { 2 * PART };"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing compact lead count")
+    path.write_text(source.replace(marker, marker.replace("2 * PART", "PART")))
+    result = subprocess.run([bazel, "build", *flags, f"//{folder}/deflate"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode == 0 or "error: `planned-search` has goals" not in result.stdout:
+        raise RuntimeError(result.stdout)
+    print("Rejected undersized lead storage in the compact planner")
+
+
 def adaptive_drivers(folder, driver):
     """Link the same framing and worker tree to level 1 and adaptive search."""
     photo = folder / "photo"
@@ -98,6 +113,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--avx512", action="store_true",
                       help="use Rattle's AVX-512 kernels in a separate level 6 driver")
+    mode.add_argument("--compact", action="store_true",
+                      help="build the smaller AVX-512 planner and token buffers")
     mode.add_argument("--adaptive", action="store_true",
                       help="also build level 1 and adaptive stripes")
     mode.add_argument("--single-idat", action="store_true",
@@ -108,7 +125,10 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        prepare(folder, args.avx512)
+        wide = args.avx512 or args.compact
+        prepare(folder, wide)
+        if args.compact:
+            subprocess.run(["git", "apply", "--directory", folder, HERE / "compact.patch"], check=True)
         driver = folder / "driver"
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
@@ -121,8 +141,8 @@ def main():
                 content = subprocess.check_output(["git", "show", "15fabfd:" + path])
                 (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
-        if args.avx512:
-            binary = "stripes-wide"
+        if wide:
+            binary = "stripes-compact" if args.compact else "stripes-wide"
             path = driver / "src/main.rt"
             source = path.read_text()
             if source.count("Kernels::None") != 2:
@@ -134,16 +154,18 @@ def main():
         if args.adaptive:
             drivers.update(adaptive_drivers(folder, driver))
         targets = [f"//{path}:stripes" for path in drivers.values()]
-        flags = ["--define=variant=assembly"] if args.avx512 else []
+        flags = ["--define=variant=assembly"] if wide else []
         subprocess.run([bazel, "build", *flags, *targets, "//bench:driver"], check=True)
         output = ROOT / ".work/bench"
         output.mkdir(parents=True, exist_ok=True)
         binaries = {name: path / "stripes" for name, path in drivers.items()}
-        binaries["serial-wide" if args.avx512 else "rattle-png"] = "bench/driver"
+        binaries["serial-wide" if wide else "rattle-png"] = "bench/driver"
         for name, path in binaries.items():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.compact:
+                check_lead_count(folder, bazel, flags)
             check_final_flag(folder, bazel)
 
 

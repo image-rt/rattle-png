@@ -41,6 +41,9 @@ class Stripes(unittest.TestCase):
         self.assertEqual(offset, len(rows))
         self.assertEqual(image[pos:], run.chunk(b"IEND"))
 
+    def check_single(self, result, serial, dims):
+        self.assertEqual(result, serial)
+
     def check_image(self, dims, pixels, workers, reference=None):
         with tempfile.TemporaryDirectory() as tmp:
             raw, png = Path(tmp) / "pixels", Path(tmp) / "out.png"
@@ -54,7 +57,7 @@ class Stripes(unittest.TestCase):
                 with self.subTest(dims=dims, workers=n):
                     result = run.invoke(self.driver, "encode", dims, n, raw)[0]
                     if min(n, dims[1]) == 1:
-                        self.assertEqual(result, serial)
+                        self.check_single(result, serial, dims)
                     else:
                         self.check_boundaries(result, dims, min(n, dims[1]), rows)
                     self.assertEqual(run.residuals(result, dims), rows)

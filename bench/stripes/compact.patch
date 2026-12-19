@@ -1,0 +1,73 @@
+# Apply after fragment.patch in the isolated level 6 driver only.
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see LICENSE.rattle).
+# Modified for rattle-png to bound per-worker search and block storage.
+--- a/deflate/src/lib.rt
++++ b/deflate/src/lib.rt
+@@ -137,9 +137,6 @@
+         _ => 256,
+     };
+-    let waiting = if level < 2 {
+-        30 * STRETCH
+-    } else {
+-        62 * STRETCH
+-    };
++    // Leave two stretches of slack within a 16 Ki-token budget.
++    let waiting = 14 * STRETCH;
+     let mut blocks = Blocks::new(
+         data,
+@@ -178,9 +175,6 @@
+         _ => 256,
+     };
+-    let waiting = if level < 2 {
+-        30 * STRETCH
+-    } else {
+-        62 * STRETCH
+-    };
++    // Leave two stretches of slack within a 16 Ki-token budget.
++    let waiting = 14 * STRETCH;
+     let mut blocks = Blocks::new(
+         data,
+--- a/deflate/src/links.rt
++++ b/deflate/src/links.rt
+@@ -27,10 +27,11 @@
+     pub(crate) fn new(len: usize) -> Links {
+         let (bits, size) = match len {
+-            0..=2048 => (12, 1 << 12),
+-            2049..=16384 => (15, 1 << 15),
+-            16385..=262144 => (16, 1 << 16),
+-            _ => (17, 1 << 17),
++            // Level 6 leaves the secondary link table unused.
++            0 => (1, 2),
++            1..=2048 => (12, 1 << 12),
++            _ => (15, 1 << 15),
+         };
+-        let places = size.min(65536);
++        // Retain the current part and one part of wide-plan lookahead.
++        let places = size.min(2 * PART);
+         let (heads, earlier) = (zeros(size), zeros(places + PART));
+         Links {
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -158,5 +158,6 @@
+ )
+     requires window { (types.planned-WINDOW ≤ length window.now) × (len ≤ types.links-PART) }
+-    requires leads { 4 * types.links-PART ≤ length leads.now }
++    requires leads { 2 * types.links-PART ≤ length leads.now }
++    requires short { has_short ≡ true → 4 * types.links-PART ≤ length leads.now }
+     requires table { types.planned-TABLE ≤ length table.old }
+ {
+@@ -236,5 +237,5 @@
+ )
+     requires window { (types.planned-WINDOW ≤ length window.now) × (len ≤ types.links-PART) }
+-    requires leads { 4 * types.links-PART ≤ length leads.now }
++    requires leads { 2 * types.links-PART ≤ length leads.now }
+     requires table { types.planned-TABLE ≤ length table.old }
+ {
+@@ -392,5 +393,6 @@
+         Links::new(if has_short { data.len() } else { 0 }),
+     );
+-    let (mut leads, mut table) = (zeros(4 * PART), vec![NEVER; TABLE]);
++    let lead_count = if has_short { 4 * PART } else { 2 * PART };
++    let (mut leads, mut table) = (zeros(lead_count), vec![NEVER; TABLE]);
+     let (leads, table) = (leads.as_mut_slice(), table.as_mut_slice());
+     let mut wide = if is_wide && !has_short && data.len() >= PART {
