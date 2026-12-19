@@ -1,0 +1,49 @@
+"""Build the stripe experiment against an isolated copy of two pinned Rattle crates."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+RATTLE = ROOT.parent / "rattle"
+REV = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", RATTLE, *args])
+
+
+def prepare(folder):
+    archive = git("archive", REV + ":rattle/examples/zlib", "blocks", "deflate")
+    subprocess.run(["tar", "-x", "-C", folder], input=archive, check=True)
+    # Four implementation files are links to Rattle's third_party tree.
+    for file in folder.rglob("*.rt"):
+        if file.is_symlink():
+            path = Path("rattle/examples/zlib") / file.relative_to(folder)
+            target = os.path.normpath(path.parent / os.readlink(file))
+            if not target.startswith("rattle/third_party/"):
+                raise ValueError(target)
+            file.unlink()
+            file.write_bytes(git("show", REV + ":" + target))
+    subprocess.run(["git", "apply", "--directory", folder, HERE / "fragment.patch"], check=True)
+    for crate in ("blocks", "deflate"):
+        build = folder / crate / "BUILD.bazel"
+        text = "".join(line for line in build.read_text().splitlines(True) if "PROCESSOR" not in line)
+        text = text.replace('"//', '"@rattle//')
+        build.write_text(text.replace('"@rattle//examples/zlib/blocks"', f'"//{folder}/blocks"'))
+
+
+def main():
+    os.chdir(ROOT)
+    local = RATTLE / "rattle/build/bazel"
+    bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
+        folder = Path(tmp).relative_to(ROOT)
+        prepare(folder)
+        subprocess.run([bazel, "build", f"//{folder}/deflate"], check=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,151 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see LICENSE.rattle).
+# Modified for rattle-png to emit and prove byte-aligned non-final prefixes.
+--- a/blocks/proofs/Block.antt
++++ b/blocks/proofs/Block.antt
+@@ -5,4 +5,5 @@
+ mod Block {𝓁} ⦃this_target : ThisTarget⦄ where
+ from Rattle.blocks.crate.needs {𝓁} use
++    block-write_stored-returns-then-is_all-clause-aligned-goal,
+     block-write_stored-at-put_bytes-requires, block-impl-Lengths-new-overflow_add-near-goal,
+     block-impl-Lengths-new-index-5-requires-goal, block-impl-Lengths-new-overflow_add-far-goal,
+@@ -29,5 +30,5 @@
+     Bool, ap, get_or_past, inl, inr, length, lengths, sym, take, take_all, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌/◌,
+     ◌∙◌, ◌≡◌, ◌≤◌
+-from Rattle.lemmas.specs.BitLaws use Bytes_of
++from Rattle.lemmas.specs.BitLaws use Bytes_of, length-bits
+ from Rattle.lemmas.specs.Ops use read, word_range
+
+@@ -180,2 +181,9 @@
+       | inr way ↦ rw way.sink-is known.requires.open
+     ]
++
++pub block-write_stored-returns-then-is_all-clause-aligned :
++    block-write_stored-returns-then-is_all-clause-aligned-goal
++block-write_stored-returns-then-is_all-clause-aligned k =
++    rw (k.end-sink, k.put_bytes.ensures.value, k.put-3.ensures.value, k.put-2.ensures.value,
++        k.align.ensures.value)
++      (omega (lengths, padded k.borrow-put.new.bits, length-bits k.index.result.now))
+--- a/blocks/proofs/Blocks.antt
++++ b/blocks/proofs/Blocks.antt
+@@ -5,4 +5,5 @@
+ mod Blocks {𝓁} ⦃this_target : ThisTarget⦄ where
+ from Rattle.blocks.crate.needs {𝓁} use
++    impl-Blocks-a-finish_open-returns-goal,
+     impl-Blocks-a-new-invariant_of-result-goal, impl-Blocks-a-new-returns-clause-start-goal,
+     impl-Blocks-a-push-at-invariant_of-self, impl-Blocks-a-push-invariant_of-self-goal,
+@@ -35,5 +36,5 @@
+     token, two, width
+ from Rattle.lemmas.specs.Base use
+-    ap, drop, get_or-chunk, inl, inr, length, lengths, refl, some, subst, take, take-length, true,
++    ap, drop, get_or-chunk, inl, inr, length, lengths, refl, some, subst, take, take-length, true, false,
+     ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌∙◌, ◌≡◌, ◌≤◌
+ from Rattle.lemmas.specs.Paste use get_or-paste_at, paste, take-paste_below
+@@ -284,2 +285,10 @@
+ pub write_parts-blocks-preserved : write_parts-blocks-preserved-goal
+ write_parts-blocks-preserved known = grind_qf (part_walks known.at-span-requires)
++
++pub impl-Blocks-a-finish_open-returns : impl-Blocks-a-finish_open-returns-goal
++impl-Blocks-a-finish_open-returns k fits =
++    let input = k.args.self.input in
++    let done = k.finish.ensures.value in
++    let closed : Decodes false k.borrow-write_stored.new.bits (take (length input) input) = grind_qf in
++    let last : k.args.self.last ≡ k.borrow-write_stored.new.last = grind_qf in
++    rw (last, (done.1).1 (omega (ap length last)), done.2) (rw take-length at closed)
+--- a/blocks/src/block.rt
++++ b/blocks/src/block.rt
+@@ -154,4 +154,5 @@
+     ensures last { sink.new.last ≡ sink.old.last }
+     ensures blocks { specs.Decodes last sink.new.bits (take to input.now) }
++    ensures aligned { length sink.new.bits % 8 ≡ 0 }
+     ensures size { length sink.new.bits ≤ ((length sink.old.bits + 7) / 8 + specs.deflate_bound (to - from)) * 8 }
+ {
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -314,4 +314,39 @@
+         );
+         sink.align();
++        sink.finish()
++    }
++
++    /// A non-final prefix, byte-aligned by an empty stored block.
++    pub fn finish_open(mut self) -> usize
++        requires { self.at ≡ length self.input }
++        ensures {
++            result ≤ length self.last →
++            specs.Decodes false (specs.bits (take result self.last)) self.input
++        }
++    {
++        self.write_front();
++        let counts = self.marks.since(0, &self.seen);
++        let Blocks {
++            input,
++            from,
++            tokens,
++            count,
++            mut sink,
++            mut tables,
++            is_thorough,
++            ..
++        } = self;
++        write_block(
++            input,
++            from,
++            input.len(),
++            &tokens[..count],
++            &counts,
++            is_thorough,
++            false,
++            &mut tables,
++            &mut sink,
++        );
++        write_stored(input, input.len(), input.len(), false, &mut sink);
+         sink.finish()
+     }
+--- a/deflate/src/lib.rt
++++ b/deflate/src/lib.rt
+@@ -156,4 +156,45 @@
+ }
+
++ghost { from Rattle.blocks.specs use Decodes, bits };
++
++/// Like encode, but leave the stream open for the following stripe.
++pub fn fragment(data: &[u8], level: u8, kernels: Kernels, out: &mut [u8]) -> usize
++    ensures { result ≤ length out.new → Decodes false (bits (take result out.new)) data.now }
++{
++    let is_wide = matches!(kernels, Kernels::Avx512);
++    // A short input gets the effort of the next level, since writing its codes takes most of the time.
++    let level = if level < 10 && data.len() <= REACH {
++        level + 1
++    } else {
++        level
++    };
++    // Level 1 ends a block only when it is full, and so it lets fewer tokens wait.
++    let apart = match level {
++        0..=1 => usize::MAX,
++        2 => 8192,
++        3..=4 => 2048,
++        5..=8 => 1024,
++        9 => 512,
++        _ => 256,
++    };
++    let waiting = if level < 2 {
++        30 * STRETCH
++    } else {
++        62 * STRETCH
++    };
++    let mut blocks = Blocks::new(
++        data,
++        out,
++        data.len().min(waiting) + 2 * STRETCH,
++        apart,
++        level > 8,
++        is_wide,
++    );
++    let at = search(data, level, is_wide, &mut blocks);
++    blocks.reserve(at, data.len() - at);
++    blocks.literals(at, data.len());
++    blocks.finish_open()
++}
++
+ /// Writes a stream for `data` at the start of `out`, and gives its length. `out` needs room for stored blocks, and
+ /// the rest of it may change. Level 0 only stores, and levels up to 10 take longer and usually give fewer bytes.
