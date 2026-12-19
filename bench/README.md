@@ -21,7 +21,9 @@ worker counts.
 
 The [worker reuse experiment](stripes/README.md#reusing-workers) measures
 level 6 with AVX-512 and [reports fresh and warm calls](results/team.md)
-against matching serial controls.
+against matching serial controls. The [memory study](results/memory.md)
+compares smaller DEFLATE tables and input reuse, including the maximum
+observed process peak across each sweep.
 
 ## Run from the repository root
 

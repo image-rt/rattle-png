@@ -135,3 +135,48 @@ The worker count includes the caller. The team and serial controls both
 encode a priming frame per process. The report lists those sessions under
 `warm` and fresh calls under `cold`. See the [measurement details](../results/team.md#measurement-details)
 for timing boundaries, the image order and the peak RSS statistic.
+
+## Memory experiments
+
+The [memory study](../results/memory.md) measures two changes independently.
+One bounds per-worker search and token storage. The other lets the caller
+consume its owned raw pixels to build a single contiguous PNG. Both remain
+experimental. The public encoder continues to borrow its input.
+
+Start with the [sequence prerequisites](#reusing-workers), including
+the standard and AVX-512 drivers and both serial controls. The following
+commands build two additional variants in isolated directories. Each
+build applies [the storage changes](compact.patch) after the verified
+open-prefix patch. The balanced build then adjusts the hash width and
+token capacity in both compression paths.
+
+```sh
+python3 bench/stripes/build.py --compact --check-proof
+python3 bench/stripes/build.py --balanced --check-proof
+python3 bench/stripes/test_compact.py
+python3 bench/stripes/test_team.py
+python3 bench/stripes/test_team_report.py
+taskset -c 0-15 python3 bench/stripes/measure_team.py --memory \
+    --photos /path/to/kodak --rounds 28 --output .work/memory.csv
+taskset -c 0-15 python3 bench/stripes/measure_team.py --balanced \
+    --photos /path/to/kodak --rounds 22 --output .work/balanced.csv
+python3 bench/stripes/team_report.py .work/memory.csv
+python3 bench/stripes/team_report.py .work/balanced.csv
+```
+
+For each worker, the level 6 planner uses two arrays of 4,096 lead
+entries. The optional short-match search would need another two arrays.
+The revised contract requires that space whenever the short search is
+enabled. Both builds must reject a mutation that gives the regular planner
+only one array. The smaller history ring stores candidate links. The
+32 KiB DEFLATE distance limit and the proof obligations for actual
+copies stay unchanged.
+
+The `team` operation allocates a fresh output. The `recycle` operation
+waits until the workers have released their read guards, takes the raw
+vector under a write lock and passes it to the same assembly function.
+It can grow to accommodate a PNG larger than the frame. The timer
+includes zero-filling any missing space for the next input. The driver
+writes only the encoded prefix and restores the frame length before
+reading the next image. In the one-worker case the existing single-IDAT
+wrapper still allocates its own output.
