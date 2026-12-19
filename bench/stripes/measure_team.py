@@ -177,9 +177,9 @@ def prepare(folder, photos, variants):
     return groups, sources, expected
 
 
-def measure(folder, photos, rounds, writer, variants=STANDARD):
+def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194):
     groups, sources, expected = prepare(folder, photos, variants)
-    rng = random.Random(8194)
+    rng = random.Random(seed)
     for i in range(rounds):
         print(f"round {i+1}/{rounds}", flush=True)
         for dims, names in order(list(groups.items()), i):
@@ -268,6 +268,7 @@ def main():
                        help="trade some of the saved memory for a larger search table")
     study.add_argument("--memory", action="store_const", const=MEMORY, dest="variants",
                        help="pair compact and full planners with both buffer policies")
+    parser.add_argument("--seed", type=int, default=8194, help="shuffle the photo order independently of driver rotation")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--photos", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -282,7 +283,7 @@ def main():
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(FIELDS + (("cpu_ns",) if mode_uses_cpu(args.variants) else ()))
         try:
-            measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD)
+            measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD, args.seed)
         finally:
             if args.variants is AFFINITY:
                 os.sched_setaffinity(0, allowed)
