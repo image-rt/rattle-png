@@ -1,4 +1,4 @@
-"""Run after building --compact, --avx512 and the standard benchmark drivers."""
+"""Run after --compact, --balanced, --avx512 and the standard benchmark drivers."""
 import random
 import unittest
 
@@ -28,6 +28,10 @@ class Compact(test_stripes.Stripes, test_team.Frames):
             raw = rng.randbytes(48 * row)
             raw += raw[-7 * row:] * 8
             self.check_image((width, 104, 3), raw, (1, 6, 7, 8))
+
+
+class Balanced(Compact):
+    driver = "stripes-balanced"
 
 
 if __name__ == "__main__":

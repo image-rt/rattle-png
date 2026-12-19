@@ -41,6 +41,21 @@ def prepare(folder, wide=False):
         build.write_text(text.replace('"@rattle//examples/zlib/blocks"', f'"//{folder}/blocks"'))
 
 
+def expand_search(folder):
+    """Trade some of the compact driver's memory savings for fewer hash collisions."""
+    src = folder / "deflate/src"
+    for file, marker, replacement, count in (
+        ("lib.rt", "let waiting = 14 * STRETCH;", "let waiting = 22 * STRETCH;", 2),
+        ("lib.rt", "16 Ki-token budget", "24 Ki-token budget", 2),
+        ("links.rt", "_ => (15, 1 << 15),", "_ => (16, 1 << 16),", 1),
+    ):
+        path = src / file
+        source = path.read_text()
+        if source.count(marker) != count:
+            raise ValueError(f"missing compact setting in {file}")
+        path.write_text(source.replace(marker, replacement))
+
+
 def check_final_flag(folder, bazel):
     """The open-prefix proof must reject a final stored block."""
     path = folder / "blocks/src/lib.rt"
@@ -115,6 +130,8 @@ def main():
                       help="use Rattle's AVX-512 kernels in a separate level 6 driver")
     mode.add_argument("--compact", action="store_true",
                       help="build the smaller AVX-512 planner and token buffers")
+    mode.add_argument("--balanced", action="store_true",
+                      help="use a 24K token queue and 16-bit hashes in the compact planner")
     mode.add_argument("--adaptive", action="store_true",
                       help="also build level 1 and adaptive stripes")
     mode.add_argument("--single-idat", action="store_true",
@@ -125,10 +142,13 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        wide = args.avx512 or args.compact
+        compact = args.compact or args.balanced
+        wide = args.avx512 or compact
         prepare(folder, wide)
-        if args.compact:
+        if compact:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "compact.patch"], check=True)
+            if args.balanced:
+                expand_search(folder)
         driver = folder / "driver"
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
@@ -143,6 +163,8 @@ def main():
         template = (HERE / "BUILD.template").read_text()
         if wide:
             binary = "stripes-compact" if args.compact else "stripes-wide"
+            if args.balanced:
+                binary = "stripes-balanced"
             path = driver / "src/main.rt"
             source = path.read_text()
             if source.count("Kernels::None") != 2:
@@ -164,7 +186,7 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
-            if args.compact:
+            if compact:
                 check_lead_count(folder, bazel, flags)
             check_final_flag(folder, bazel)
 
