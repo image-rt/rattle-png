@@ -1,0 +1,52 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# Derived from the isolated planner and proof files in the reserved driver.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -385,5 +385,5 @@
+     let (mut links, mut short_links) = (
+         Links::restart(data.len(), work.links.take()),
+-        Links::restart(if has_short { data.len() } else { 0 }, work.short.take()),
++        if has_short { Some(Links::restart(data.len(), work.short.take())) } else { None },
+     );
+     let mut prices = core::mem::replace(&mut work.table, Vec::new());
+@@ -439,6 +439,6 @@
+                 },
+             );
+-            if has_short {
+-                short_links.add(
++            if let Some(short) = &mut short_links {
++                short.add(
+                     data,
+                     linked,
+@@ -461,5 +461,5 @@
+             wide.lay_out(window, from, links.part(from))
+         } else {
+-            let sample = if has_short { short_links.part(from) } else { links.part(from) };
++            let sample = if let Some(short) = &short_links { short.part(from) } else { links.part(from) };
+             len < PART || has_matches(window, from, sample)
+         };
+@@ -473,6 +473,6 @@
+                 let ahead = data.split_at(from + left.min(2 * PART + 8)).0;
+                 wide.plan(window, ahead, from, effort.depth, &mut links, table);
+-            } else if has_short {
+-                plan_both(window, from, len, effort, &links, &short_links, table);
++            } else if let Some(short) = &short_links {
++                plan_both(window, from, len, effort, &links, short, table);
+             } else {
+                 plan_long(window, from, len, effort, &links, table);
+@@ -498,5 +498,5 @@
+     if work.keep_links {
+         work.links = Some(links);
+-        work.short = Some(short_links);
++        work.short = short_links;
+     }
+     if work.keep_plan {
+--- a/blocks/src/sink.rt
++++ b/blocks/src/sink.rt
+@@ -10,5 +10,5 @@
+ use core::marker::Model;
+
+-const BUFFER: usize = 16384;
++const BUFFER: usize = 2048;
+
+ /// A place in a buffer. The bits of a byte that is not full wait in `word`.

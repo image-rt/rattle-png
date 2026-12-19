@@ -249,6 +249,8 @@ def main():
                       help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--residual20", action="store_true",
                       help="sample Paeth residuals with a 20 Ki-token queue")
+    mode.add_argument("--lean", action="store_true",
+                      help="omit unused secondary links and drain the bit writer at 2 KiB")
     mode.add_argument("--direct", action="store_true",
                       help="read scalar match candidates directly from the link ring")
     mode.add_argument("--reserved", action="store_true",
@@ -273,7 +275,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        direct = args.direct
+        direct = args.direct or args.lean
         reserved = args.reserved or direct
         workspace = args.workspace or reserved
         guarded = args.guarded or workspace
@@ -333,7 +335,7 @@ def main():
         template = (HERE / "BUILD.template").read_text()
         if wide:
             profiles = ("compact", "balanced", "short", "residual", "residual20",
-                        "history", "majority", "lanes", "guarded", "workspace", "reserved", "direct")
+                        "history", "majority", "lanes", "guarded", "workspace", "reserved", "direct", "lean")
             profile = next((name for name in profiles if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
@@ -344,7 +346,7 @@ def main():
             template = template.replace("    o3 = True,", f'    o3 = True,\n    processor = "{PROCESSOR}",')
         if workspace:
             workspace_profile(folder)
-        for enabled, patch in ((reserved, "reserve"), (direct, "direct")):
+        for enabled, patch in ((reserved, "reserve"), (direct, "direct"), (args.lean, "lean")):
             if enabled:
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "workspace" / f"{patch}.patch"], check=True)
