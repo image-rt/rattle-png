@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ℕ, cond, eqb, leb, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+
+abbrev pub distance : ℕ → ℕ → ℕ
+distance x y = cond (leb x y) (y - x) (x - y)
+
+-- Adding c to both sides of each distance avoids signed arithmetic.
+abbrev pub paeth : ℕ → ℕ → ℕ → ℕ
+paeth a b c =
+  let da = distance b c in
+  let db = distance a c in
+  let dc = distance (a + b) (c + c) in
+  cond (leb da db) (cond (leb da dc) a c) (cond (leb db dc) b c)
+
+abbrev pub predict : ℕ → ℕ → ℕ → ℕ → ℕ
+predict f a b c = cond (eqb f 0) 0 (cond (eqb f 1) a
+  (cond (eqb f 2) b (cond (eqb f 3) ((a + b) / 2) (paeth a b c))))

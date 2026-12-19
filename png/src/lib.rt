@@ -14,3 +14,6 @@ mod tests;
 
 mod crc;
 pub use crc::crc32;
+
+mod predict;
+pub use predict::{paeth, predict};

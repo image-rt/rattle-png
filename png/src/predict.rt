@@ -1,0 +1,30 @@
+ghost { use Rattle.png.specs.Predict as model };
+
+fn distance(x: u16, y: u16) -> u16
+    ensures { result ≡ model.distance x y }
+{
+    if x <= y { y - x } else { x - y }
+}
+
+/// Paeth's tie order is left, above, then upper left.
+pub fn paeth(a: u8, b: u8, c: u8) -> u8
+    ensures { result ≡ model.paeth a b c }
+{
+    let da = distance(b as u16, c as u16);
+    let db = distance(a as u16, c as u16);
+    let dc = distance(a as u16 + b as u16, 2 * c as u16);
+    if da <= db && da <= dc { a } else if db <= dc { b } else { c }
+}
+
+pub fn predict(filter: u8, a: u8, b: u8, c: u8) -> u8
+    requires { filter < 5 }
+    ensures { result ≡ model.predict filter a b c }
+{
+    match filter {
+        0 => 0,
+        1 => a,
+        2 => b,
+        3 => ((a as u16 + b as u16) / 2) as u8,
+        _ => paeth(a, b, c),
+    }
+}
