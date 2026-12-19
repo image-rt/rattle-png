@@ -182,6 +182,12 @@ The highest observed peak was **7.730 MiB**. Total PNG size grew **0.83%**,
 with 13 of 24 individual photos within 1%. The [fresh-call comparison](bench/results/team.md)
 shows the cost of creating workers for each image.
 
+A [follow-up on per-image size](bench/results/keys.md) sampled Paeth
+residuals to select match keys. All 24 Kodak photos stayed within 1%
+of their original PNG sizes. In the 30-round comparison this took
+1.293 ms per encode (9.28× over warmed v0.1.0), peaking at 7.898 MiB.
+One of twelve additional photos exceeded 1%.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

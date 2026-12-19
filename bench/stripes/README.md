@@ -180,3 +180,50 @@ includes zero-filling any missing space for the next input. The driver
 writes only the encoded prefix and restores the frame length before
 reading the next image. In the one-worker case the existing single-IDAT
 wrapper still allocates its own output.
+
+## Sampling Paeth residuals
+
+The [key study](../results/keys.md) keeps the balanced memory budget and
+changes how the DEFLATE search hashes candidate matches. It uses the same
+sequence prerequisites, processor target and input reuse as the memory
+experiments. Build the balanced and standard controls first.
+
+```sh
+python3 bench/stripes/build.py --short --check-proof
+python3 bench/stripes/build.py --residual --check-proof
+python3 bench/stripes/test_keys.py
+python3 bench/stripes/test_team_report.py
+python3 bench/stripes/key_study.py --photos /path/to/kodak \
+    --holdout /path/to/other-jpegs > .work/key-sizes.csv
+taskset -c 0-15 python3 bench/stripes/measure_team.py --keys \
+    --photos /path/to/kodak --rounds 24 --output .work/keys.csv
+python3 bench/stripes/team_report.py .work/keys.csv
+```
+
+The optional holdout consists of JPEGs center-cropped to 768 × 512 after
+resizing to cover the frame. The size study verifies all four encoders
+against decoded pixels, then reconstructs each sampled PNG from the exact
+IDAT chunks of the two control encoders. It also runs a separate zlib
+control with and without up to 32 KiB of prior filtered data per stripe.
+The Rattle encoders retain independent match histories across stripes.
+
+To reproduce the CPU placement comparison on the same topology, first
+check `lscpu -e=CPU,CORE,CACHE`. CPUs 0–7 and 8–15 each share one L3.
+CPUs 16–31 are their SMT siblings. Run the following command with all
+32 logical CPUs available. The harness alternates CPU masks for each
+orientation group and applies the same mask to serial and parallel runs.
+
+```sh
+python3 bench/stripes/measure_team.py --affinity --photos /path/to/kodak \
+    --rounds 16 --output .work/keys-affinity.csv
+python3 bench/stripes/team_report.py .work/keys-affinity.csv
+```
+
+The final paired comparison uses the same serial controls and the
+three configurations that stayed below 8 MiB on this corpus.
+
+```sh
+taskset -c 0-15 python3 bench/stripes/measure_team.py --budget \
+    --photos /path/to/kodak --rounds 30 --output .work/keys-budget.csv
+python3 bench/stripes/team_report.py .work/keys-budget.csv
+```
