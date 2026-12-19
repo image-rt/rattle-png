@@ -92,7 +92,7 @@ def report(rows, drivers=DRIVERS, events=EVENTS):
 
 
 def windows(sweeps, study=COST):
-    """Compare each complete forward and reverse rotation against the first parallel driver."""
+    """Compare drivers within complete forward and reverse rotations."""
     mode, = study
     drivers = [name for name, _ in study[mode]]
     width = 2 * len(drivers)
@@ -117,7 +117,7 @@ def windows(sweeps, study=COST):
     if study == COMBINED:
         # Compare emission within each planner, then each planning
         # change while holding the token loop fixed.
-        base, fast, grouped, grouped_fast, minimum, minimum_fast = drivers[2:]
+        fast, grouped, grouped_fast, minimum, minimum_fast = drivers[3:]
         comparisons.extend([(grouped, grouped_fast), (minimum, minimum_fast),
                             (fast, grouped_fast), (grouped, minimum),
                             (grouped_fast, minimum_fast), (fast, minimum_fast)])

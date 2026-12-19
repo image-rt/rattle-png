@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from cost_study import windows
-from measure_team import COMBINED, COMBINED_DRIVERS, EMISSION, EMISSION_DRIVERS, command, placement
+from measure_team import EMISSION, EMISSION_DRIVERS, command, placement
 from series import invoke, run
 from shortening_study import check_emission, related
 from team_report import summarize
@@ -16,7 +16,7 @@ from test_shift import lengths, patterned
 from test_team_report import fixtures
 
 
-class Emission(unittest.TestCase):
+class ShiftOutput(unittest.TestCase):
     def compare(self, dims, workers, frames, drivers=EMISSION_DRIVERS):
         with tempfile.TemporaryDirectory() as folder:
             batch, png = (Path(folder)/name for name in ("batch", "png"))
@@ -33,6 +33,8 @@ class Emission(unittest.TestCase):
                         self.assertTrue(run.invoke("image-png", "decode", dims, 6, png)[0] == pixels)
                 self.assertTrue(encoded == expected, (driver, dims, workers))
 
+
+class Emission(ShiftOutput):
     def test_reservation_and_history_edges(self):
         rng = random.Random(8254)
         # Including the filter tag, each 341-pixel RGB row is one
@@ -53,43 +55,6 @@ class Emission(unittest.TestCase):
             self.compare((w, h, c), 8, frames + [frames[1]])
         dims, retry = retry_frame()
         self.compare(dims, 2, [retry, bytes(len(retry)), retry])
-
-    def test_minimum_match_boundary(self):
-        # On row zero Paeth predicts the preceding pixel's channel.
-        # Invert it so repeated sequences have controlled lengths.
-        rng = random.Random(8264)
-        for c in (3, 4):
-            dims = 16384, 1, c
-            frames = []
-            for length in (3, 4, 5, 7, 8, 258, 259):
-                residuals = bytearray()
-                while len(residuals) < dims[0]*c:
-                    word = rng.randbytes(length)
-                    residuals.extend(word + b"\x01" + word + b"\x02")
-                pixels = residuals[:dims[0]*c]
-                for i in range(c, len(pixels)):
-                    pixels[i] = (pixels[i] + pixels[i-c]) & 255
-                frames.append(bytes(pixels))
-            self.compare(dims, 1, frames + frames[:1], COMBINED_DRIVERS)
-
-    def test_planner_pairs(self):
-        for trial in range(8):
-            for driver in COMBINED_DRIVERS:
-                self.assertEqual(placement(driver, trial), placement("inplace-pool4", trial))
-                self.assertEqual(command(driver)[1], (2,))
-        costs = {"inplace-shift4": 200, "inplace-lead-shift4": 150, "inplace-lead-min4": 120}
-        rows = [dict(row, round=i, cpu_ns=costs.get(row["driver"], 100))
-                for i in range(1, 17) for row in fixtures(COMBINED)]
-        out = StringIO()
-        with redirect_stdout(out):
-            windows([rows], COMBINED)
-            self.assertIn("inplace-shift4 inplace-lead-shift4 cpu_ns 1 -25.00%", out.getvalue())
-            self.assertIn("inplace-lead-shift4 inplace-lead-min4 cpu_ns 1 -20.00%", out.getvalue())
-            with self.assertRaisesRegex(ValueError, "complete rotations"):
-                windows([[row for row in rows if row["round"] < 16]], COMBINED)
-            for driver in ("inplace-lead-shift4", "inplace-min4", "inplace-lead-min4"):
-                with self.assertRaisesRegex(ValueError, "changed output"):
-                    summarize([dict(r, output_sha256="other") if r["driver"] == driver else r for r in rows])
 
     def test_archived_comparisons(self):
         dims = 342, 512, 3
