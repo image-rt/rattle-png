@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from build import POLICIES
+from build import INITIAL
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run
@@ -15,19 +15,21 @@ from compare import order
 
 CONTROLS = {f"level-{n}": ("rattle-png", n) for n in (1, 2, 3, 6)}
 # Custom drivers always use the level 6 zlib header. Search policy replaces effort.
-DRIVERS = {**CONTROLS, **{p: (p, 6) for p in POLICIES}}
+DRIVERS = {**CONTROLS, **{p: (p, 6) for p in INITIAL}}
+FOLLOWUP = {p: DRIVERS[p] for p in ("level-1", "level-6", "stride", "seeded")}
+FOLLOWUP["carry"] = ("carry", 6)
 FIELDS = ("group", "image", "width", "height", "channels", "operation", "policy",
           "round", "ns", "base_kib", "peak_kib", "bytes", "input_sha256", "output_sha256")
 
 
-def sample(folder, group, name, dims, pixels, rounds):
+def sample(folder, group, name, dims, pixels, rounds, drivers=DRIVERS):
     raw, filtered, png = [folder / n for n in ("pixels", "rows", "encoded")]
     raw.write_bytes(pixels)
     rows = run.invoke("rattle-png", "filter", dims, 6, raw)[0]
     filtered.write_bytes(rows)
     sources = {"compress": (filtered, run.digest(rows)), "encode": (raw, run.digest(pixels))}
     expected = {}
-    for policy, (driver, level) in DRIVERS.items():
+    for policy, (driver, level) in drivers.items():
         stream = run.invoke(driver, "compress", dims, level, filtered)[0]
         if len(stream) > len(rows) + 5 * (len(rows) // 65535 + 1) + 6:
             raise ValueError((name, policy, "bound exceeded"))
@@ -44,8 +46,8 @@ def sample(folder, group, name, dims, pixels, rounds):
     for i in range(rounds):
         for op in order(list(sources), i):
             source, digest = sources[op]
-            for policy in order(list(DRIVERS), i):
-                driver, level = DRIVERS[policy]
+            for policy in order(list(drivers), i):
+                driver, level = drivers[policy]
                 data, ns, base, peak = run.invoke(driver, op, dims, level, source)
                 if run.digest(data) != expected[op, policy]:
                     raise ValueError((name, policy, op, i))
@@ -87,10 +89,14 @@ def main():
     images.add_argument("--photos", type=Path)
     images.add_argument("--stress", action="store_true")
     images.add_argument("--smoke", action="store_true")
+    parser.add_argument("--carry", action="store_true", help="repeat with distance reuse and controls")
     parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
-    parser.add_argument("--rounds", type=int, default=len(DRIVERS))
+    parser.add_argument("--rounds", type=int)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    drivers = FOLLOWUP if args.carry else DRIVERS
+    if args.rounds is None:
+        args.rounds = 2 * len(drivers) if args.carry else len(drivers)
     if args.rounds < 1 or args.output.exists() or args.cpu not in os.sched_getaffinity(0):
         parser.error("choose a positive round count, a new file and an allowed CPU")
     os.sched_setaffinity(0, {args.cpu})
@@ -103,7 +109,7 @@ def main():
         cases = stress_cases() if args.stress else run.cases(args.smoke, args.photos)
         for case in cases:
             print(*case[:2], flush=True)
-            writer.writerows(sample(Path(tmp), *case, args.rounds))
+            writer.writerows(sample(Path(tmp), *case, args.rounds, drivers))
         f.flush()
         os.link(f.name, args.output)
 

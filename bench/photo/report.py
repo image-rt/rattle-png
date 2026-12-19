@@ -5,16 +5,19 @@ import gzip
 from statistics import mean, median
 import sys
 
-from measure import DRIVERS
+from measure import DRIVERS, FOLLOWUP
 
 
 def summarize(rows):
     samples = defaultdict(dict)
     groups, sources, results, rounds = defaultdict(set), {}, {}, set()
+    drivers = DRIVERS
     for row in rows:
         group, name = row["group"], row["image"]
         op, policy, i = row["operation"], row["policy"], int(row["round"])
-        if op not in ("encode", "compress") or policy not in DRIVERS:
+        if policy == "carry":
+            drivers = FOLLOWUP
+        if op not in ("encode", "compress") or policy not in DRIVERS and policy not in FOLLOWUP:
             raise ValueError("unknown measurement")
         key = group, name, op, policy
         groups[group].add(name)
@@ -28,6 +31,8 @@ def summarize(rows):
         if i in samples[key] or min(int(row[k]) for k in ("ns", "peak_kib", "bytes")) <= 0:
             raise ValueError("duplicate or invalid sample")
         samples[key][i] = row
+    if {key[3] for key in samples} != set(drivers):
+        raise ValueError("incomplete or mixed policy sets")
     if not rounds or rounds != set(range(1, len(rounds) + 1)):
         raise ValueError("expected consecutive rounds")
 
@@ -48,7 +53,7 @@ def summarize(rows):
         print("|---|---:|---:|---:|---:|---:|---:|---:|")
         base, fast = typical(group, "level-6"), typical(group, "level-1")
         size = typical(group, "level-6", "bytes")
-        for policy in DRIVERS:
+        for policy in drivers:
             compress = typical(group, policy, op="compress")
             ns = typical(group, policy)
             rss = typical(group, policy, "peak_kib")
