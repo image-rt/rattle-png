@@ -13,3 +13,5 @@ instructions first. This module uses the compiler and libraries in
 ```sh
 bazel build //png
 ```
+
+Run the native tests with `bazel test //png:png_test`.

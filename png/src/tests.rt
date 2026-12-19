@@ -1,0 +1,12 @@
+use super::*;
+
+#[test]
+fn recognizes_signature()
+    panics_only_if { ⊤ }
+{
+    assert!(has_signature(b"\x89PNG\r\n\x1a\n"));
+    assert!(has_signature(b"\x89PNG\r\n\x1a\nmore"));
+    assert!(!has_signature(b"\x89PNG\r\n\x1a"));
+    assert!(!has_signature(b"\x89PNG\r\n\x00\n"));
+    assert!(!has_signature(b""));
+}
