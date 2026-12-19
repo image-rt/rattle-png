@@ -60,6 +60,7 @@ def summarize(rows):
     if set(inputs) != PHOTOS or rounds != set(range(1, len(rounds) + 1)):
         raise ValueError("expected complete photos and consecutive rounds")
     for mode, drivers in variants.items():
+        precision = 5 if mode == "probes" else 2
         goal = 12 if mode in ("tuning", "probes") else 10
         print(f"### {mode} ({len(rounds)} rounds)\n")
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
@@ -106,7 +107,7 @@ def summarize(rows):
             worst = max(sizes[k] / baseline[k] - 1 for k in sizes)
             speed = mean(original.values()) / ns
             ratio = "—" if (driver, n) == drivers[0] else f"{current/ns:.2f}×"
-            print(f"| {driver} | {n} | {ns/1e6:.3f} | {p95/1e6:.3f} | {speed:.2f}× | "
+            print(f"| {driver} | {n} | {ns/1e6:.3f} | {p95/1e6:.3f} | {speed:.{precision}f}× | "
                   f"{ratio} | {median(peaks)/1024:.2f} | {mean(sizes.values()):,.0f} | "
                   f"{rel:+.2%} | {len(within)} | {both} | {max(peaks)/1024:.3f} | {worst:+.3%} |")
         print()

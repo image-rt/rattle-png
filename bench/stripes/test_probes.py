@@ -7,6 +7,7 @@ import unittest
 from cost_study import windows
 from index_study import PROBES as INDEX_PROBES, report
 from measure_team import PROBES, PROBE_BINARIES
+from team_report import summarize
 from test_lanes import retry_frame
 from test_suffix import CompareFrames
 from test_team_report import fixtures
@@ -41,6 +42,15 @@ class Probes(CompareFrames, unittest.TestCase):
                 self.compare((width, 1, channels), 1, [pixels, bytes(len(pixels)), pixels])
         dims, raw = retry_frame()
         self.compare(dims, 2, [raw, bytes(len(raw)), raw])
+
+    def test_near_miss_is_visible_in_report(self):
+        out = StringIO()
+        rows = [dict(r, cpu_ns=1000, ns=1_199_999 if r["threads"] == 1 else 100_000)
+                for r in fixtures(PROBES)]
+        with redirect_stdout(out):
+            summarize(rows)
+        self.assertIn("11.99999×", out.getvalue())
+        self.assertIn("| 24 | 0 |", out.getvalue())
 
     def test_timing_rejects_a_divergent_probe(self):
         sweep = [dict(r, round=i, cpu_ns=1000) for i in range(1, 13) for r in fixtures(PROBES)]
