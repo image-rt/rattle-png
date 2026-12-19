@@ -5,9 +5,11 @@ import csv
 import math
 from pathlib import Path
 import random
+from statistics import mean, median
 import sys
 import tempfile
 
+from compare import order
 from history_study import images
 from measure_team import WORKER_BINARIES
 from series import invoke, run
@@ -16,8 +18,6 @@ from team_report import read
 
 VARIANTS = [("stripes-guarded", 0), ("stripes-workspace", 0), ("stripes-workspace", 2),
             ("stripes-workspace", 15), ("stripes-reserved", 0), ("stripes-reserved", 15)]
-
-
 LEAN = [(driver, 15) for driver in WORKER_BINARIES]
 SYNTHETIC = {"noise", "mixed"}
 LONG = {"cycle", "reverse"}
@@ -44,35 +44,38 @@ def batches(grouped, extended=False):
         yield "reverse", dims, cycle[::-1] * 2
 
 
-def measure(path, group, dims, frames, writer, rounds, variants):
+def measure(path, group, dims, frames, writer, rounds, variants, timed):
     path.write_bytes(b"".join(raw for _, raw in frames))
     hashes = [run.digest(raw) for _, raw in frames]
     expected = None
     for trial in range(1, rounds + 1):
-        for driver, mask in variants:
+        for driver, mask in (order(variants, trial - 1) if timed else variants):
             calls = invoke(driver, dims, 7, path, len(frames), mask, inplace=True)
             if expected is None:
                 expected = [r[0] for r in calls]
-            for i, ((name, _), (png, _, base, peak)) in enumerate(zip(frames, calls, strict=True)):
+            for i, ((name, _), (png, ns, base, peak)) in enumerate(zip(frames, calls, strict=True)):
                 if png != expected[i]:
                     raise ValueError((group, name, driver, mask, "changed output"))
-                writer.writerow([trial, group, *dims, driver, mask, i, name, hashes[i],
-                                 run.digest(png), len(png), base, peak])
+                row = [trial, group, *dims, driver, mask, i, name, hashes[i],
+                       run.digest(png), len(png), base, peak]
+                writer.writerow(row + [ns] if timed else row)
 
 
-def report(rows, reference, lean=False):
-    """Check each driver against fixed-cut hashes and print worst observed KiB."""
+def report(rows, reference, lean=False, timed=False):
+    """Check PNG identity, peak KiB and optional latency by sequence."""
     variants = LEAN if lean else VARIANTS
     synthetic = SYNTHETIC | LONG if lean else SYNTHETIC
     fixed = {(r["group"], r["image"]): (r["input_sha256"], r["output_sha256"], int(r["bytes"]))
              for r in reference if r["policy"] == "fixed"}
     seen, peaks, samples, frames = set(), defaultdict(int), defaultdict(set), {}
-    outputs = {}
+    outputs, times = {}, defaultdict(lambda: defaultdict(list))
     for r in rows:
         group, name = r["group"], r["image"]
         variant = r["driver"], int(r["mask"])
         digest = r["input_sha256"], r["output_sha256"], int(r["bytes"])
         key = group, r["width"], r["height"], r["channels"], int(r["position"])
+        if int(r["peak_kib"]) <= 0 or key[-1] < 0:
+            raise ValueError("invalid peak or position")
         if frames.setdefault(key, (name, digest)) != (name, digest):
             raise ValueError("changed frame")
         if outputs.setdefault((key[1:4], digest[0]), digest[1:]) != digest[1:]:
@@ -85,9 +88,19 @@ def report(rows, reference, lean=False):
         if key in samples[sample]:
             raise ValueError("duplicate sample")
         samples[sample].add(key)
+        if timed:
+            if int(r.get("ns", 0)) <= 0:
+                raise ValueError("missing frame time")
+            if key[-1] > 0:
+                times[group, variant][key].append(int(r["ns"]))
         peaks[group, variant] = max(peaks[group, variant], int(r["peak_kib"]))
     if not seen or seen != fixed.keys():
         raise ValueError("incomplete reference corpus")
+    positions = defaultdict(set)
+    for key in frames:
+        positions[key[:-1]].add(key[-1])
+    if any(p != set(range(len(p))) or (timed and len(p) < 2) for p in positions.values()):
+        raise ValueError("incomplete sequence")
     groups = sorted({k[0] for k in frames})
     trials = max(i for i, _ in samples)
     if (set(samples) != {(i, v) for i in range(1, trials+1) for v in variants}
@@ -97,12 +110,20 @@ def report(rows, reference, lean=False):
     print("driver mask", *groups)
     for variant in variants:
         print(*variant, *(peaks[g, variant] for g in groups))
+    if timed:
+        print("Mean of warm frame medians in ms")
+        print("driver mask", *groups)
+        for variant in variants:
+            costs = [mean(map(median, times[g, variant].values())) for g in groups]
+            print(*variant, *(f"{cost/1e6:.3f}" for cost in costs))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lean", action="store_true",
                         help="compare full workspaces and alternate photos, black and noise")
+    parser.add_argument("--timed", action="store_true",
+                        help="rotate driver order and include latency by sequence")
     parser.add_argument("--report", metavar="CSV")
     parser.add_argument("--reference", default=str(Path(__file__).resolve().parents[1] /
                                                   "results/lanes-sizes.csv"))
@@ -112,7 +133,7 @@ def main():
     parser.add_argument("--unseen", type=Path)
     args = parser.parse_args()
     if args.report:
-        return report(read(args.report), read(args.reference), args.lean)
+        return report(read(args.report), read(args.reference), args.lean, args.timed)
     if not args.photos or args.rounds < 1:
         parser.error("need a photo directory and positive rounds")
     grouped = defaultdict(list)
@@ -120,10 +141,11 @@ def main():
         grouped[group, dims].append((name, raw))
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["trial", "group", "width", "height", "channels", "driver", "mask", "position", "image",
-                     "input_sha256", "output_sha256", "bytes", "base_kib", "peak_kib"])
+                     "input_sha256", "output_sha256", "bytes", "base_kib", "peak_kib"] + (["ns"] if args.timed else []))
     with tempfile.TemporaryDirectory() as tmp:
         for group, dims, frames in batches(grouped, args.lean):
-            measure(Path(tmp) / "raw", group, dims, frames, writer, args.rounds, LEAN if args.lean else VARIANTS)
+            measure(Path(tmp) / "raw", group, dims, frames, writer, args.rounds,
+                    LEAN if args.lean else VARIANTS, args.timed)
 
 
 if __name__ == "__main__":

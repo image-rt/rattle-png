@@ -83,6 +83,24 @@ class Accounting(unittest.TestCase):
                 report([dict(r, bytes=91) if r["group"] == "noise" else r for r in rows],
                        reference, lean=True)
 
+    def test_transition_latency_excludes_first_frame(self):
+        reference = [dict(policy="fixed", image="one", group="photos",
+                          input_sha256="raw", output_sha256="png", bytes=90)]
+        rows = [dict(reference[0], driver=driver, mask=mask, width=6, height=2, channels=3,
+                     group=group, position=i, trial=1, peak_kib=3500, ns=ns)
+                for driver, mask in LEAN_DRIVERS
+                for group in ("photos", "mixed", "noise", "cycle", "reverse")
+                for i, ns in enumerate((90_000_000, 1_000_000, 3_000_000))]
+        out = StringIO()
+        with redirect_stdout(out):
+            report(rows, reference, lean=True, timed=True)
+            self.assertIn("stripes-lean 15 2.000 2.000 2.000 2.000 2.000", out.getvalue())
+            with self.assertRaisesRegex(ValueError, "incomplete sequence"):
+                report([r for r in rows if r["position"] != 1], reference, lean=True, timed=True)
+            rows[-1]["ns"] = 0
+            with self.assertRaisesRegex(ValueError, "missing frame time"):
+                report(rows, reference, lean=True, timed=True)
+
     def test_trailer_required_and_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "batch"
@@ -108,8 +126,8 @@ class Workspace(unittest.TestCase):
                 self.assertEqual([r[0] for r in reused], [r[0] for r in expected])
 
     def test_scalar_tails_after_link_wrap(self):
-        # Each filtered row is 4096 bytes. Also cross a part boundary
-        # with one short row and exercise a restart after a 16-bit wrap.
+        # Width 1365 makes a 4096-byte filtered row. Test both sides
+        # of that boundary and restart after a 16-bit wrap.
         with tempfile.TemporaryDirectory() as tmp:
             batch = Path(tmp) / "batch"
             for w, h, workers in [(1365, 17, 1), (1365, 55, 3), (1364, 55, 3), (1366, 55, 3)]:
