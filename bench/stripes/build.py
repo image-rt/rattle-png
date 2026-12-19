@@ -56,7 +56,7 @@ def expand_search(folder, tokens=24):
         path.write_text(source.replace(marker, replacement))
 
 
-def select_keys(folder, sampled):
+def select_keys(folder, sampled, majority=False):
     """Keep the balanced storage budget and change only level 6 match keys."""
     path = folder / "deflate/src/lib.rt"
     source = path.read_text()
@@ -66,7 +66,7 @@ def select_keys(folder, sampled):
     key = "residual_key(data)" if sampled else "3"
     source = source.replace(marker, marker.replace("3, 5", f"3, {key}"))
     if sampled:
-        source += "\n" + (HERE / "residual.rt").read_text()
+        source += "\n" + (HERE / ("majority.rt" if majority else "residual.rt")).read_text()
     path.write_text(source)
 
 
@@ -185,6 +185,8 @@ def main():
                       help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--residual20", action="store_true",
                       help="sample Paeth residuals with a 20 Ki-token queue")
+    mode.add_argument("--majority", action="store_true",
+                      help="use the fraction of small residuals to select history search keys")
     mode.add_argument("--history", action="store_true",
                       help="seed each stripe with a suffix of the previous filtered rows")
     mode.add_argument("--adaptive", action="store_true",
@@ -197,7 +199,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        sampled = args.residual or args.residual20 or args.history
+        history = args.history or args.majority
+        sampled = args.residual or args.residual20 or history
         balanced = args.balanced or args.short or sampled
         compact = args.compact or balanced
         wide = args.avx512 or compact
@@ -205,14 +208,14 @@ def main():
         if compact:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "compact.patch"], check=True)
             if balanced:
-                expand_search(folder, 20 if args.residual20 or args.history else 24)
+                expand_search(folder, 20 if args.residual20 or history else 24)
             if args.short or sampled:
-                select_keys(folder, sampled)
+                select_keys(folder, sampled, args.majority)
         driver = folder / "driver"
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
         shutil.copy(ROOT / "pngcodec/src/frame.rt", driver / "src")
-        if args.history:
+        if history:
             for base, patch, crate, extra in (
                 (folder, "history.patch", folder / "deflate", "history.rt"),
                 (driver, "history-driver.patch", driver, "overlap.rt"),
@@ -231,8 +234,8 @@ def main():
                 (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
         if wide:
-            profile = next((name for name in ("compact", "balanced", "short", "residual", "residual20", "history")
-                            if getattr(args, name)), "wide")
+            profiles = ("compact", "balanced", "short", "residual", "residual20", "history", "majority")
+            profile = next((name for name in profiles if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
             source = path.read_text()
@@ -257,7 +260,7 @@ def main():
         if args.check_proof:
             if not args.single_idat:
                 check_destination(driver, bazel, flags)
-            if args.history:
+            if history:
                 check_history(folder, bazel, flags)
             if compact:
                 check_lead_count(folder, bazel, flags)

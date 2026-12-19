@@ -1,0 +1,17 @@
+// Sample the stripe itself, excluding any dictionary. Count magnitudes
+// below four so isolated high-contrast edges have bounded influence.
+fn residual_key(data: &[u8]) -> u32
+    ensures { (3 ≤ result) × (result ≤ 5) × (result ≡ 4 → ⊥) }
+{
+    if data.len() <= 1 {
+        return 5;
+    }
+    let mut small = 0usize;
+    for chunk in data[1..].chunks(64) {
+        assert!(!chunk.is_empty());
+        let byte = chunk[0];
+        small = small.saturating_add((byte.wrapping_add(3) < 7) as usize);
+    }
+    let samples = 1 + (data.len() - 2) / 64;
+    if small <= samples / 2 { 3 } else { 5 }
+}
