@@ -13,6 +13,7 @@ from series import cpu_delta, invoke, run
 from team_report import summarize
 from test_lanes import retry_frame
 from test_team_report import fixtures
+from workspace_study import VARIANTS, report
 
 
 class Accounting(unittest.TestCase):
@@ -43,6 +44,24 @@ class Accounting(unittest.TestCase):
             rows[-1]["bytes"] += 1
             with self.assertRaisesRegex(ValueError, "changed output"):
                 summarize(rows)
+
+    def test_memory_report_rejects_incomplete_and_changed_frames(self):
+        reference = [dict(policy="fixed", image="one", group="photos",
+                          input_sha256="raw", output_sha256="png", bytes=90)]
+        rows = [dict(reference[0], driver=driver, mask=mask, width=6, height=2, channels=3,
+                     group=group, position=0, trial=1, peak_kib=3500)
+                for driver, mask in VARIANTS for group in ("photos", "noise", "mixed")]
+        with redirect_stdout(StringIO()):
+            report(rows, reference)
+            with self.assertRaisesRegex(ValueError, "incomplete trials"):
+                report(rows[:-1], reference)
+            with self.assertRaisesRegex(ValueError, "changed fixed"):
+                report(rows, [dict(reference[0], bytes=12)])
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                report(rows + rows[:1], reference)
+            rows[-1]["output_sha256"] = "different"
+            with self.assertRaisesRegex(ValueError, "changed frame"):
+                report(rows, reference)
 
     def test_trailer_required_and_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
