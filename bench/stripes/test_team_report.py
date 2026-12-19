@@ -1,0 +1,48 @@
+"""Protect pairing, warm-up exclusion and the per-image target counts."""
+from contextlib import redirect_stdout
+from io import StringIO
+import unittest
+
+from measure_team import COLD, PHOTOS, WARM
+from team_report import summarize
+
+
+def fixtures():
+    names = sorted(PHOTOS)
+    for mode, variants in (("warm", WARM), ("cold", COLD)):
+        for driver, n in variants:
+            for j in range(int(mode == "cold"), len(names) + 1):
+                name = names[j - 1]
+                size = 101 if n == 8 else 100
+                yield dict(mode=mode, driver=driver, threads=n, round=1, position=j, image=name,
+                           width=768, height=512, channels=3, peak_kib=8192, base_kib=4096,
+                           ns=(100_000 if n == 8 else 1_000_000) if j else 99_000_000,
+                           bytes=size, input_sha256=name, output_sha256=f"{size}-{name}")
+
+
+class Report(unittest.TestCase):
+    def test_inclusive_targets_and_priming_exclusion(self):
+        out = StringIO()
+        with redirect_stdout(out):
+            summarize(fixtures())
+        line = "| stripes-wide | 8 | 0.100 | 0.100 | 10.00× | 10.00× | 8.00 | 101 | +1.00% | 24 | 24 |"
+        self.assertEqual(out.getvalue().count(line), 2)
+
+    def test_incomplete_or_duplicate(self):
+        rows = list(fixtures())
+        for bad in ([], rows[1:], rows[:-1], rows + rows[:1]):
+            with redirect_stdout(StringIO()), self.assertRaises(ValueError):
+                summarize(bad)
+
+    def test_changed_input_output_order_and_timing(self):
+        for key, value in (("ns", 0), ("image", "kodim04"), ("input_sha256", "x"),
+                           ("output_sha256", "y"), ("bytes", 97), ("round", 3)):
+            with self.subTest(key=key):
+                rows = list(fixtures())
+                rows[1][key] = value
+                with redirect_stdout(StringIO()), self.assertRaises(ValueError):
+                    summarize(rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

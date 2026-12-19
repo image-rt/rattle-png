@@ -1,0 +1,88 @@
+"""Check the paired Kodak sweeps and report latency, file size and process peaks."""
+from collections import defaultdict
+import csv
+import gzip
+from statistics import mean, median
+import sys
+
+from measure_team import COLD, PHOTOS, WARM
+
+
+def summarize(rows):
+    variants = {"cold": COLD, "warm": WARM}
+    inputs, outputs, order = {}, {}, {}
+    rounds, groups = set(), defaultdict(set)
+    batches = defaultdict(dict)
+    for r in rows:
+        mode, driver, n = r["mode"], r["driver"], int(r["threads"])
+        name, i, pos = r["image"], int(r["round"]), int(r["position"])
+        dims = tuple(int(r[k]) for k in ("width", "height", "channels"))
+        if (driver, n) not in variants.get(mode, ()) or name not in PHOTOS:
+            raise ValueError("unexpected variant or image")
+        if min(int(r[k]) for k in ("ns", "bytes", "peak_kib", "base_kib")) <= 0:
+            raise ValueError("invalid measurement")
+        source = dims, r["input_sha256"]
+        if inputs.setdefault(name, source) != source:
+            raise ValueError("changed input")
+        key = name, "wide" if driver == "stripes-wide" else "serial", n
+        output = int(r["bytes"]), r["output_sha256"]
+        if outputs.setdefault(key, output) != output:
+            raise ValueError("changed output")
+        if order.setdefault((i, dims, pos), name) != name:
+            raise ValueError("different image order")
+        batch = batches[mode, driver, n, i, dims]
+        if pos in batch:
+            raise ValueError("duplicate sample")
+        batch[pos] = r
+        groups[dims].add(name)
+        rounds.add(i)
+
+    if set(inputs) != PHOTOS or rounds != set(range(1, len(rounds) + 1)):
+        raise ValueError("expected complete photos and consecutive rounds")
+    for mode, drivers in variants.items():
+        print(f"### {mode} ({len(rounds)} rounds)\n")
+        print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
+              "Bytes | Growth | ≤1% | Both |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for driver, n in drivers:
+            times, peaks, sizes = defaultdict(list), [], {}
+            for dims, names in groups.items():
+                for i in rounds:
+                    batch = batches[mode, driver, n, i, dims]
+                    if set(batch) != set(range(int(mode == "cold"), len(names) + 1)):
+                        raise ValueError("incomplete batch")
+                    if mode == "warm":
+                        if batch[0]["image"] != batch[len(names)]["image"]:
+                            raise ValueError("wrong priming image")
+                        peaks.append(max(int(r["peak_kib"]) for r in batch.values()))
+                    if {batch[j]["image"] for j in range(1, len(names)+1)} != names:
+                        raise ValueError("incomplete image list")
+                    for j in range(1, len(names)+1):
+                        r = batch[j]
+                        if mode == "cold":
+                            peaks.append(int(r["peak_kib"]))
+                        times[r["image"]].append(int(r["ns"]))
+                        sizes[r["image"]] = int(r["bytes"])
+            typical = {name: median(vals) for name, vals in times.items()}
+            ns = mean(typical.values())
+            values = sorted(x for vals in times.values() for x in vals)
+            p95 = values[(95 * len(values) - 1) // 100]
+            if (driver, n) == drivers[0]:
+                original, baseline = typical, sizes
+            if (driver, n) == drivers[1]:
+                current = ns
+            within = [k for k in sizes if 100 * sizes[k] <= 101 * baseline[k]]
+            both = sum(10 * typical[k] <= original[k] for k in within)
+            rel = sum(sizes.values()) / sum(baseline.values()) - 1
+            speed = mean(original.values()) / ns
+            ratio = "—" if (driver, n) == drivers[0] else f"{current/ns:.2f}×"
+            print(f"| {driver} | {n} | {ns/1e6:.3f} | {p95/1e6:.3f} | {speed:.2f}× | "
+                  f"{ratio} | {median(peaks)/1024:.2f} | {mean(sizes.values()):,.0f} | "
+                  f"{rel:+.2%} | {len(within)} | {both} |")
+        print()
+
+
+if __name__ == "__main__":
+    opener = gzip.open if sys.argv[1].endswith(".gz") else open
+    with opener(sys.argv[1], "rt", newline="") as f:
+        summarize(csv.DictReader(f))
