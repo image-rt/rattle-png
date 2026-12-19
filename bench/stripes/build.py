@@ -54,6 +54,8 @@ def check_final_flag(folder, bazel):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-proof", action="store_true")
+    parser.add_argument("--single-idat", action="store_true",
+                        help="build the original stripe framing control from git")
     args = parser.parse_args()
     os.chdir(ROOT)
     local = RATTLE / "rattle/build/bazel"
@@ -65,12 +67,18 @@ def main():
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
         shutil.copy(ROOT / "pngcodec/src/frame.rt", driver / "src")
+        binary = "stripes"
+        if args.single_idat:
+            binary = "single-idat"
+            for path in ("bench/stripes/src/main.rt", "pngcodec/src/frame.rt"):
+                content = subprocess.check_output(["git", "show", "15fabfd:" + path])
+                (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
         (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
         subprocess.run([bazel, "build", f"//{driver}:stripes", "//bench:driver"], check=True)
         output = ROOT / ".work/bench"
         output.mkdir(parents=True, exist_ok=True)
-        for path, name in [(driver / "stripes", "stripes"), ("bench/driver", "rattle-png")]:
+        for path, name in [(driver / "stripes", binary), ("bench/driver", "rattle-png")]:
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:

@@ -5,12 +5,15 @@ import gzip
 from statistics import mean, median
 import sys
 
-from measure import ENCODERS
+from measure import ENCODERS, FRAMING
 
 
 def summarize(rows):
     inputs, samples, groups, rounds = {}, defaultdict(dict), defaultdict(set), set()
+    encoders = ENCODERS
     for row in rows:
+        if row["driver"] == "single-idat":
+            encoders = FRAMING
         g, image, op = row["group"], row["image"], row["operation"]
         i = int(row["round"])
         rounds.add(i)
@@ -48,7 +51,7 @@ def summarize(rows):
     print("|---|---|---:|---:|---:|---:|---:|---:|")
     for group in groups:
         original, scalar = [typical(group, "encode", v, 1, "ns") for v in ("original", "paeth")]
-        for driver, n in ENCODERS:
+        for driver, n in encoders:
             ns, rss, size = [typical(group, "encode", driver, n, k)
                              for k in ("ns", "peak_kib", "bytes")]
             print(f"| {group} | {driver} | {n} | {ns/1e6:.3f} | {scalar/ns:.2f}× | "

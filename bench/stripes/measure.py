@@ -18,12 +18,29 @@ ENCODERS = [("original", 1), ("paeth", 1), ("rattle-png", 1)] + [
 ]
 
 
-def sample(folder, group, name, dims, pixels, rounds):
+FRAMING = ENCODERS[:3] + [
+    (driver, n) for n in (8, 16) for driver in ("single-idat", "stripes")
+]
+
+
+def stream(image, dims):
+    """Concatenate the IDAT payloads of a previously validated PNG."""
+    pos = len(run.png_header(dims))
+    data = bytearray()
+    while image[pos + 4:pos + 8] == b"IDAT":
+        size = int.from_bytes(image[pos:pos + 4], "big")
+        data.extend(image[pos + 8:pos + 8 + size])
+        pos += size + 12
+    return data
+
+
+def sample(folder, group, name, dims, pixels, rounds, encoders=ENCODERS):
     raw, filtered, png = [folder / n for n in ("pixels", "filtered", "encoded")]
     raw.write_bytes(pixels)
     expected = {}
-    for driver, workers in ENCODERS:
-        arg = workers if driver == "stripes" else 6
+    streams = {}
+    for driver, workers in encoders:
+        arg = workers if driver in ("stripes", "single-idat") else 6
         image = run.invoke(driver, "encode", dims, arg, raw)[0]
         if driver == "original":
             reference = image
@@ -33,6 +50,10 @@ def sample(folder, group, name, dims, pixels, rounds):
             raise ValueError((driver, name, "serial bytes changed"))
         if run.residuals(image, dims) != rows:
             raise ValueError((driver, workers, name, "Paeth mismatch"))
+        if encoders == FRAMING and workers > 1:
+            payload = stream(image, dims)
+            if streams.setdefault(workers, payload) != payload:
+                raise ValueError((workers, name, "different zlib payload"))
         png.write_bytes(image)
         if run.invoke("image-png", "decode", dims, 6, png)[0] != pixels:
             raise ValueError((driver, workers, name, "wrong pixels"))
@@ -40,8 +61,8 @@ def sample(folder, group, name, dims, pixels, rounds):
     row_hash = run.digest(rows)
     raw_hash = run.digest(pixels)
     for i in range(rounds):
-        for driver, workers in order(ENCODERS, i):
-            arg = workers if driver == "stripes" else 6
+        for driver, workers in order(encoders, i):
+            arg = workers if driver in ("stripes", "single-idat") else 6
             image, ns, base, peak = run.invoke(driver, "encode", dims, arg, raw)
             if run.digest(image) != expected[driver, workers]:
                 raise ValueError((driver, workers, name, i))
@@ -90,6 +111,8 @@ def main():
     images.add_argument("--photos", type=Path)
     images.add_argument("--grid", type=Path)
     images.add_argument("--smoke", action="store_true")
+    parser.add_argument("--framing", action="store_true",
+                        help="compare single and split IDATs at 8 and 16 threads")
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -105,7 +128,7 @@ def main():
         corpus = grid_cases(args.grid) if args.grid else run.cases(args.smoke, args.photos)
         for case in corpus:
             print(case[0], case[1], flush=True)
-            writer.writerows(sample(Path(tmp), *case, args.rounds))
+            writer.writerows(sample(Path(tmp), *case, args.rounds, FRAMING if args.framing else ENCODERS))
         f.flush()
         os.link(f.name, args.output)
 
