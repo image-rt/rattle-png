@@ -875,3 +875,55 @@ for n in 8 12 16; do
         --photos /path/to/kodak > ".work/shift-rank-$n.csv"
 done
 ```
+
+## Worker wakeup and CPU placement
+
+The [scheduling study](../results/dispatch.md) holds the Shift 8
+PNG bytes fixed. It varies either the release of waiting workers or
+their CPU assignments. Both modes check output identity against the
+same eight-worker control, including the warmup frame.
+
+* `--dispatch` builds a [grouped start barrier](lanes/dispatch.patch).
+  The caller finishes routing before entering each group in order.
+  A worker locks its alternating result slot before joining its group.
+  The caller can collect results only after joining all groups. For
+  one worker the group list is empty. The hundreds digit selects the
+  maximum group count, so 402 requests four groups with Shift 8 and
+  412 adds timing details. Rattle checks the participant formula and
+  bounds. The negative build omits the caller. These checks leave
+  progress and the ordering between threads to runtime tests.
+* `--pools` runs the original Shift executable for every parallel
+  entry. On the Ryzen AI Max+ 395 used here, CPUs 0–15 are distinct
+  physical cores in two L3 domains of eight cores. Verify the layout
+  with `lscpu -e=CPU,CORE,CACHE`. Rotate the caller and the other
+  seven Linux tasks across eight pairs of CPUs, merging adjacent
+  pairs for the four- and eight-core sets. Each mask is applied
+  once at the first frame gate and checked by reading it back.
+  The shared control inherits all sixteen CPUs.
+* `--waits` reads the second field of each thread's Linux
+  `schedstat` alongside scheduled CPU time. Each observation stores
+  the largest per-thread increase between frame gates. This includes
+  time spent runnable while preempted. Sleeping on a barrier is
+  excluded. The gate snapshots also cover some protocol overhead
+  outside the encoder clock. Zero can indicate unavailable accounting.
+
+Use the same inputs and serial controls as the Shift experiment above.
+
+```sh
+python3 bench/stripes/build.py --shift
+python3 bench/stripes/build.py --dispatch --check-proof
+python3 bench/stripes/test_dispatch.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+for study in dispatch pools; do
+    taskset -c 0-15 python3 bench/stripes/index_study.py "--$study" "${inputs[@]}" > ".work/$study-sizes.csv"
+    python3 bench/stripes/index_study.py "--$study" --report ".work/$study-sizes.csv"
+    seeds=(8213 8214)
+    if [[ $study == pools ]]; then seeds=(8224 8225 8226 8227 8228 8229); fi
+    for seed in "${seeds[@]}"; do
+        taskset -c 0-15 python3 bench/stripes/measure_team.py "--$study" --waits --rounds 24 \
+            --seed "$seed" --photos /path/to/kodak --output ".work/$study-$seed.csv"
+    done
+    python3 bench/stripes/team_report.py .work/"$study"-82*.csv
+    python3 bench/stripes/cost_study.py "--$study" --windows .work/"$study"-82*.csv
+done
+```

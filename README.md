@@ -281,6 +281,13 @@ fixed cuts. Across all 240 rounds the fastest policy reached 6.63×
 and increased P95 latency. The three shift budgets kept all 52
 tuning images within 1% growth and peaked at 8,180 KiB or less.
 
+[Assigning each worker a pair of CPU cores](bench/results/dispatch.md)
+reduced pooled P95 from **5.669 to 2.723 ms** across six matched
+Kodak sweeps on one Linux host. Scheduled CPU time rose 2.5%.
+Two workers sharing four cores reduced mean latency in all 12
+rotations and P95 in 10. No placement sustained 13× over warmed
+v0.1.0. All produced identical Shift 8 PNGs.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
