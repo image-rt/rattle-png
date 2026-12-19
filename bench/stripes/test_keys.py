@@ -34,6 +34,15 @@ class Keys(unittest.TestCase):
                 result = key_study.measure(Path(tmp), dims, pixels)
                 self.assertEqual(result[5], "BSBSBS")
 
+    def test_window_limit(self):
+        raw = random.Random(910).randbytes(16384)
+        stripes = [raw, raw[:4096]]
+        self.assertLess(key_study.deflated_size(stripes, True, 16384),
+                        key_study.deflated_size(stripes, True, 4096))
+        for invalid in (0, 32769):
+            with self.assertRaises(ValueError):
+                key_study.deflated_size(stripes, True, invalid)
+
     def test_dictionary_crosses_multiple_boundaries(self):
         rows = random.Random(56).randbytes(7000)
         stripes = [rows, rows[:1024], rows[1024:], rows]

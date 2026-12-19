@@ -45,8 +45,10 @@ def verify(dims, n, balanced, short, sampled):
     return "".join(decisions)
 
 
-def deflated_size(stripes, reuse):
+def deflated_size(stripes, reuse, window=32768):
     """Measure raw DEFLATE with identical cuts and flushes in both zlib controls."""
+    if not 1 <= window <= 32768:
+        raise ValueError("expected a DEFLATE window of 1 to 32768 bytes")
     history = b""
     encoded = bytearray()
     for i, rows in enumerate(stripes):
@@ -54,7 +56,7 @@ def deflated_size(stripes, reuse):
         encoded.extend(writer.compress(rows))
         encoded.extend(writer.flush(zlib.Z_FINISH if i + 1 == len(stripes) else zlib.Z_SYNC_FLUSH))
         if reuse:
-            history = (history + rows)[-32768:]
+            history = (history + rows)[-window:]
     reader = zlib.decompressobj(-15)
     if reader.decompress(encoded) != b"".join(stripes) or not reader.eof or reader.unused_data:
         raise ValueError("incorrect zlib control")
@@ -94,6 +96,15 @@ def inplace_sizes(folder, dims, pixels):
     return sizes
 
 
+def cropped(paths):
+    if not paths:
+        raise ValueError("no JPEG images")
+    for path in paths:
+        raw = subprocess.check_output(["magick", path, "-resize", "768x512^", "-gravity",
+                                       "center", "-extent", "768x512", "-depth", "8", "rgb:-"])
+        yield path.stem, (768, 512, 3), raw
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--photos", type=Path, required=True)
@@ -115,12 +126,8 @@ def main():
                 record(group, name, dims, raw)
         if args.holdout:
             paths = sorted(args.holdout.resolve().glob("*.jpg"))
-            if not paths:
-                raise ValueError("no holdout images")
-            for path in paths:
-                raw = subprocess.check_output(["magick", path, "-resize", "768x512^", "-gravity",
-                                               "center", "-extent", "768x512", "-depth", "8", "rgb:-"])
-                record("holdout", path.stem, (768, 512, 3), raw)
+            for name, dims, raw in cropped(paths):
+                record("holdout", name, dims, raw)
 
 
 if __name__ == "__main__":
