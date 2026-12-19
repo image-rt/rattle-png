@@ -177,9 +177,10 @@ fn main() {
     let workers: usize = args.next().unwrap().parse().unwrap();
     let size: usize = args.next().unwrap().parse().unwrap();
     let path = args.next().unwrap();
-    if op == "team" || op == "recycle" {
+    if op == "team" || op == "recycle" || op == "inplace" {
         let count: usize = args.next().unwrap().parse().unwrap();
-        team::run(w, h, c, workers, size, File::open(&path).unwrap(), count, op == "recycle");
+        team::run(w, h, c, workers, size, File::open(&path).unwrap(), count,
+                  op == "recycle", op == "inplace");
         return;
     }
     assert!(op == "encode");

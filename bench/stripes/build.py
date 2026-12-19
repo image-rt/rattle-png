@@ -100,6 +100,21 @@ def check_lead_count(folder, bazel, flags):
     print("Rejected undersized lead storage in the compact planner")
 
 
+def check_destination(driver, bazel, flags):
+    """An in-bounds write one byte too early can destroy the preceding row."""
+    path = driver / "src/team.rt"
+    source = path.read_text()
+    marker = "let dst = at + i - 1;"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing in-place destination")
+    path.write_text(source.replace(marker, "let dst = at + i - 2;"))
+    result = subprocess.run([bazel, "build", *flags, f"//{driver}:stripes"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode == 0 or "error: `team-filter_backwards` has goals" not in result.stdout:
+        raise RuntimeError(result.stdout)
+    print("Rejected overwrite of the preceding raw row")
+
+
 def adaptive_drivers(folder, driver):
     """Link the same framing and worker tree to level 1 and adaptive search."""
     photo = folder / "photo"
@@ -177,6 +192,8 @@ def main():
         binary = "stripes"
         if args.single_idat:
             (driver / "src/team.rt").unlink()
+            old = "15fabfd:bench/stripes/proofs/Invariants.antt"
+            (driver / "proofs/Invariants.antt").write_bytes(subprocess.check_output(["git", "show", old]))
             binary = "single-idat"
             for path in ("bench/stripes/src/main.rt", "pngcodec/src/frame.rt"):
                 content = subprocess.check_output(["git", "show", "15fabfd:" + path])
@@ -207,6 +224,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if not args.single_idat:
+                check_destination(driver, bazel, flags)
             if compact:
                 check_lead_count(folder, bazel, flags)
             check_final_flag(folder, bazel)

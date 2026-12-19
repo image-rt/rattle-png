@@ -12,11 +12,12 @@ struct Team {
     slots: Vec<Mutex<Option<Piece>>>,
     gate: Barrier,
     recycle: bool,
+    frames: Vec<Mutex<Vec<u8>>>,
 }
 
 #[unconfined]
 pub fn run(w: u32, h: u32, c: u8, workers: usize, size: usize, file: File,
-           count: usize, recycle: bool) {
+           count: usize, recycle: bool, inplace: bool) {
     let row = w as usize * c as usize;
     assert!(w > 0 && h > 0 && (c == 3 || c == 4));
     assert!(size <= 268435456 && size + h as usize <= 268435456);
@@ -24,10 +25,15 @@ pub fn run(w: u32, h: u32, c: u8, workers: usize, size: usize, file: File,
     assert!(workers > 0 && workers <= 16);
     let n = workers.min(h as usize);
     let mut slots = Vec::new();
+    let mut frames = Vec::new();
     for _ in 0..n {
         slots.push(Mutex::new(None));
+        if inplace {
+            frames.push(Mutex::new(Vec::new()));
+        }
     }
-    let team = Team { input: RwLock::new(Vec::zeroed(size)), slots, gate: Barrier::new(n), recycle };
+    let input = if inplace { Vec::new() } else { Vec::zeroed(size) };
+    let team = Team { input: RwLock::new(input), slots, gate: Barrier::new(n), recycle, frames };
     serve(&team, w, h, c, 0, size, 0, n, count, Some(file));
 }
 
@@ -46,17 +52,49 @@ fn serve(team: &Team, w: u32, h: u32, c: u8, start: usize, end: usize, lane: usi
         );
         return;
     }
+    let inplace = !team.frames.is_empty();
+    assert!(row > 0 && row <= 268435456);
+    let bytes = end - start;
+    let length = row + bytes + bytes / row;
+    if inplace {
+        assert!(lane < team.frames.len());
+        let mut frame = Vec::with_capacity(if file.is_some() { end.max(length) } else { length });
+        frame.extend_zeroed(length);
+        *team.frames[lane].lock() = frame;
+    }
     let mut gate = [0u8; 1];
     team.gate.wait();
     for _ in 0..count {
         if let Some(reader) = &mut file {
-            reader.read_exact(&mut *team.input.write()).unwrap();
+            if inplace {
+                for slot in &team.frames {
+                    let mut frame = slot.lock();
+                    let size = raw_end(frame.len(), row);
+                    reader.read_exact(&mut frame[row..size]).unwrap();
+                }
+            } else {
+                reader.read_exact(&mut *team.input.write()).unwrap();
+            }
             eprintln!("ready");
             io::stdin().read_exact(&mut gate).unwrap();
         }
         let clock = Instant::now();
+        if inplace && file.is_some() {
+            copy_edges(&team.frames, row);
+        }
         team.gate.wait();
-        let part = piece(&team.input.read(), row, c as usize, start, end);
+        let part = if inplace {
+            assert!(lane < team.frames.len());
+            let mut frame = team.frames[lane].lock();
+            let rows = bytes / row;
+            assert!(rows <= 268435456 && c > 0);
+            assert!(row * rows == bytes && frame.len() == row + bytes + rows);
+            filter_backwards(&mut frame, rows, row, c as usize);
+            assert!(frame.len() >= row);
+            super::compress(&frame[row..], start == 0, file.is_some())
+        } else {
+            piece(&team.input.read(), row, c as usize, start, end)
+        };
         assert!(lane < team.slots.len());
         *team.slots[lane].lock() = Some(part);
         team.gate.wait();
@@ -67,7 +105,10 @@ fn serve(team: &Team, w: u32, h: u32, c: u8, start: usize, end: usize, lane: usi
             }
             // All readers dropped their guards before the second barrier.
             // Only the caller (the rightmost leaf) can take the raw frame.
-            let storage = if team.recycle {
+            let storage = if inplace {
+                assert!(lane < team.frames.len());
+                std::mem::replace(&mut *team.frames[lane].lock(), Vec::new())
+            } else if team.recycle {
                 std::mem::replace(&mut *team.input.write(), Vec::new())
             } else {
                 Vec::new()
@@ -76,8 +117,9 @@ fn serve(team: &Team, w: u32, h: u32, c: u8, start: usize, end: usize, lane: usi
             let used = out.len();
             // Include restoring the next frame's writable space in the timer.
             // Tiny or incompressible frames can produce a larger PNG.
-            if team.recycle && used < end {
-                out.extend_zeroed(end - used);
+            let restore = if inplace { length } else if team.recycle { end } else { 0 };
+            if used < restore {
+                out.extend_zeroed(restore - used);
             }
             let elapsed = clock.elapsed();
             eprintln!("{} {}", elapsed.as_nanos(), used);
@@ -85,10 +127,61 @@ fn serve(team: &Team, w: u32, h: u32, c: u8, start: usize, end: usize, lane: usi
             assert!(used <= out.len());
             io::stdout().write_all(&out[..used]).unwrap();
             io::stdout().flush().unwrap();
-            if team.recycle {
+            if inplace {
+                out.truncate(restore);
+                assert!(lane < team.frames.len());
+                *team.frames[lane].lock() = out;
+            } else if team.recycle {
                 out.truncate(end);
                 *team.input.write() = out;
             }
         }
+    }
+}
+
+// Each frame has a preceding raw row, packed pixels and one spare byte per row.
+fn raw_end(length: usize, row: usize) -> usize
+    requires { (0 < row) × (row ≤ 268435456) }
+    ensures { (row ≤ result) × (result ≤ length) }
+{
+    assert!(length >= row);
+    let rows = (length - row) / (row + 1);
+    let end = length - rows;
+    assert!(end >= row);
+    end
+}
+
+#[partial]
+fn copy_edges(frames: &[Mutex<Vec<u8>>], row: usize) {
+    assert!(row > 0 && row <= 268435456);
+    let mut prev = Vec::zeroed(row);
+    for slot in frames {
+        let mut frame = slot.lock();
+        let end = raw_end(frame.len(), row);
+        assert!(prev.len() == row);
+        frame[..row].copy_from_slice(&prev);
+        prev.copy_from_slice(&frame[end - row..end]);
+    }
+}
+
+// The destination starts at or after the raw row. All later rows have
+// already been consumed, so the prefix needed by Paeth stays intact.
+#[never_panics]
+fn filter_backwards(frame: &mut [u8], rows: usize, row: usize, stride: usize)
+    requires {
+        (0 < stride) × (0 < row) × (row ≤ 268435456) × (rows ≤ 268435456)
+        × (row + row * rows + rows ≡ length frame.old)
+    }
+{
+    let mut line = Vec::zeroed(row);
+    let mut i = rows;
+    while i > 0 {
+        let at = row * i;
+        png::filter_row(4, stride, &frame[at - row..at], &frame[at..at + row], &mut line);
+        let dst = at + i - 1;
+        assert!(dst >= at);
+        frame[dst] = 4;
+        frame[dst + 1..dst + 1 + row].copy_from_slice(&line);
+        i -= 1;
     }
 }

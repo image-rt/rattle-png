@@ -2,9 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.stripes.crate.given {𝓁} as given
-from RattleGenerated.Prelude use length, ◌≡◌
+from RattleGenerated.Prelude use length, ◌≡◌, ◌≤◌
 
 abbrev pub piece : given.piece-given
 piece = record {
   loop-at = λ now. length now.line ≡ now.row;
+}
+
+abbrev pub team-filter_backwards : given.team-filter_backwards-given
+team-filter_backwards = record {
+  loop-i = λ now. (length now.line ≡ now.row) × (now.i ≤ now.rows);
 }
