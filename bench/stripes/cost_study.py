@@ -1,16 +1,19 @@
 """Count user-space hardware events for a fixed sequence of landscape Kodak images."""
 import argparse
+from collections import defaultdict
+from contextlib import redirect_stdout
+from io import StringIO
 import csv
 import math
 import os
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 import subprocess
 import sys
 import tempfile
 
-from measure_team import COST_BINARIES, PHOTOS, order, run
-from team_report import read
+from measure_team import COST, COST_BINARIES, PHOTOS, order, run
+from team_report import pool, read, summarize
 
 DRIVERS = ("stripes-handoff", *COST_BINARIES)
 EVENTS = ("cycles", "instructions", "branches", "branch-misses")
@@ -76,15 +79,50 @@ def report(rows):
         print(driver, *(round(median(col) / FRAMES) for col in columns))
 
 
+def windows(sweeps):
+    """Compare each complete forward and reverse rotation against handoff."""
+    drivers = [name for name, _ in COST["cost"]]
+    width = 2 * len(drivers)
+    samples = defaultdict(lambda: defaultdict(list))
+    for sweep in sweeps:
+        if not sweep or any(r["mode"] != "cost" for r in sweep):
+            raise ValueError("expected cost measurements")
+        if max(int(r["round"]) for r in sweep) % width:
+            raise ValueError("expected complete rotations")
+    rows = list(pool(sweeps))
+    # Validate images, output hashes, order, warmup and coverage across files.
+    with redirect_stdout(StringIO()):
+        summarize(rows)
+    for r in rows:
+        if int(r["position"]):
+            block = (int(r["round"]) - 1) // width
+            for metric in ("ns", "cpu_ns"):
+                samples[metric, block, r["driver"]][r["image"]].append(int(r[metric]))
+    total = max(int(r["round"]) for r in rows) // width
+    print(total, "paired rotations of", width, "rounds each")
+    print("driver metric faster median_change min_change max_change")
+    for metric in ("ns", "cpu_ns"):
+        def costs(driver):
+            return [mean(map(median, samples[metric, i, driver].values())) for i in range(total)]
+        control = costs(drivers[2])
+        for driver in drivers[3:]:
+            changes = [value / base - 1 for value, base in zip(costs(driver), control, strict=True)]
+            print(driver, metric, sum(d < 0 for d in changes), f"{median(changes):+.2%}",
+                  f"{min(changes):+.2%}", f"{max(changes):+.2%}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--photos", type=Path)
     mode.add_argument("--report")
+    mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     parser.add_argument("--rounds", type=int, default=8)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("need positive rounds")
+    if args.windows:
+        return windows([list(read(path)) for path in args.windows])
     if args.report:
         return report(read(args.report))
     with tempfile.TemporaryDirectory() as tmp:

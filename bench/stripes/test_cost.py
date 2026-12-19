@@ -7,7 +7,7 @@ import random
 import tempfile
 import unittest
 
-from cost_study import DRIVERS, EVENTS, FRAMES, counters, report
+from cost_study import DRIVERS, EVENTS, FRAMES, counters, report, windows
 from measure_team import COST, COST_BINARIES, binary, command
 from series import invoke, run
 from team_report import summarize
@@ -23,6 +23,20 @@ class Counters(unittest.TestCase):
                         [lines[0].replace(":u", ""), *lines[1:]]):
             with self.assertRaises(ValueError):
                 counters(invalid)
+
+    def test_rotations_use_handoff_and_exclude_priming(self):
+        rows = [dict(r, round=i, cpu_ns=1500,
+                     ns=500_000 if r["driver"] == "inplace-batch" and r["position"] else r["ns"])
+                for i in range(1, 13) for r in fixtures(COST)]
+        out = StringIO()
+        with redirect_stdout(out):
+            windows([rows, rows])
+            with self.assertRaisesRegex(ValueError, "complete rotations"):
+                windows([[r for r in rows if r["round"] < 12]])
+            with self.assertRaisesRegex(ValueError, "incomplete batch"):
+                windows([rows[:-1]])
+        self.assertIn("inplace-batch ns 2 -50.00%", out.getvalue())
+        self.assertIn("inplace-batch cpu_ns 0 +0.00%", out.getvalue())
 
     def test_report_checks_samples_and_normalizes_counts(self):
         rows = [dict(driver=d, round=i, frames=FRAMES, **dict.fromkeys(EVENTS, i * FRAMES * 10))
