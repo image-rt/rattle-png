@@ -2,8 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.png.crate.given {𝓁} as given
-from Rattle.png.specs.Crc use step, entries
-from RattleGenerated.Prelude use ◌≡◌, ◌-◌
+from Rattle.png.specs.Crc use step, entries, layer
+from RattleGenerated.Prelude use ◌≡◌, ◌-◌, ◌+◌
 from Rattle.png.specs.Rows use relates
 from RattleGenerated.Prelude use length, ◌≤◌
 from std.List use foldl
@@ -34,4 +34,16 @@ abbrev pub crc-table : given.crc-table-given
 crc-table = record {
   loop-i = λ now. (now.i ≤ 256) × entries now.values now.i;
   loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub crc-extend : given.crc-extend-given
+crc-extend = record {
+  loop-i = λ now. (now.i ≤ 256) × layer (now.k + 1) now.values now.i;
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub crc-large : given.crc-large-given
+crc-large = record {
+  loop-rest = λ now. foldl step now.state now.rest.now ≡ foldl step (0xffffffff - now.args.seed) now.bytes.now;
+  loop-rest-measure = λ now. length now.rest;
 }

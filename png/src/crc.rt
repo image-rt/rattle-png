@@ -51,12 +51,67 @@ fn update(state: u32, byte: u8, values: &[u32; 256]) -> u32
     values[(x % 256) as usize] ^ (x >> 8)
 }
 
+fn extend(base: &[u32; 256], prev: &[u32; 256], k: u8) -> [u32; 256]
+    requires { (model.entries base.now 256) × (model.layer k prev.now 256) }
+    ensures { model.layer (k + 1) result 256 }
+{
+    let mut values = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        values[i] = update(prev[i], 0, base);
+        i += 1;
+    }
+    values
+}
+
+#[inline]
+fn fetch(t: &[u32; 256], k: u8, state: u32, byte: u8) -> u32
+    requires { model.layer k t.now 256 }
+    ensures { result ≡ model.power k (bit_xor state byte % 256) }
+{
+    t[((state ^ byte as u32) % 256) as usize]
+}
+
+#[inline]
+fn four(state: u32, a: u8, b: u8, c: u8, d: u8,
+        t0: &[u32; 256], t1: &[u32; 256], t2: &[u32; 256], t3: &[u32; 256]) -> u32
+    requires {
+        (model.layer 0 t0.now 256) × (model.layer 1 t1.now 256) ×
+        (model.layer 2 t2.now 256) × (model.layer 3 t3.now 256)
+    }
+    ensures { result ≡ model.step (model.step (model.step (model.step state a) b) c) d }
+{
+    let x = fetch(t3, 3, state, a);
+    let y = fetch(t2, 2, state >> 8, b);
+    let z = fetch(t1, 1, state >> 16, c);
+    let w = fetch(t0, 0, state >> 24, d);
+    x ^ (y ^ (z ^ w))
+}
+
+// Each slice contributes independently to the state after four bytes.
+fn large(seed: u32, bytes: &[u8], t0: &[u32; 256]) -> u32
+    requires { (model.entries t0.now 256) × (model.layer 0 t0.now 256) }
+    ensures { result ≡ model.crc seed bytes.now }
+{
+    let t1 = extend(t0, t0, 0);
+    let t2 = extend(t0, &t1, 1);
+    let t3 = extend(t0, &t2, 2);
+    let mut state = !seed;
+    let mut rest = bytes;
+    while let [a, b, c, d, tail @ ..] = rest {
+        state = four(state, *a, *b, *c, *d, t0, &t1, &t2, &t3);
+        rest = tail;
+    }
+    small(!state, rest)
+}
+
 /// Start at zero. A previous return value continues the same checksum.
 pub fn crc32(seed: u32, bytes: &[u8]) -> u32
     ensures { result ≡ model.crc seed bytes.now }
 {
     if bytes.len() < 512 { return small(seed, bytes); }
     let values = table();
+    if bytes.len() >= 4096 { return large(seed, bytes, &values); }
     let mut state = !seed;
     for &byte in bytes {
         state = update(state, byte, &values);

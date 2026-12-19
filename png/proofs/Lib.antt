@@ -6,6 +6,11 @@ from Rattle.png.specs.Crc use step, bit
 from RattleGenerated.Prelude use bit_xor, ◌%◌, ◌/◌, ◌*◌
 from native.Bits use bit_xor_step, bit_xor_assoc, bit_xor_comm, bit_xor-zero, mul-two-pow-bit_xor
 from std.Path use ap, sym, ◌∙◌, refl
+from Rattle.png.crate.needs use crc-crc32-large-requires-goal, crc-extend-loop-i-preserved-goal, crc-fetch-returns-goal, crc-four-returns-goal
+from Rattle.png.specs.Crc use power
+from native.Bits use bit_xor_cancel_right, bit_xor-div-two-pow
+from Prim.Native.Nat use suc, ◌+◌
+from std.Path use ap₂
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.png.crate.needs use rows-filter_row-loop-i-preserved-goal, rows-unfilter_row-loop-i-preserved-goal, rows-left-returns-goal
 from RattleGenerated.Prelude use inl, inr, ℕ, ◌<◌, ◌≡◌, ◌⊎◌
@@ -90,3 +95,101 @@ crc-update-returns known =
   let entry : known.element-values.value ≡ step (x % 256) 0 =
     grind (get_elem?-eq-get_or table 0, known.requires (x % 256) omega) in
   ap (λ n. bit_xor n (x / 256)) entry ∙ lookup x ∙ ap eight known.x.is
+
+pub crc-crc32-large-requires {𝓁} : crc-crc32-large-requires-goal {𝓁}
+unfolding power
+crc-crc32-large-requires k = (k.table-values.ensures.value, k.table-values.ensures.value)
+
+pub crc-fetch-returns {𝓁} : crc-fetch-returns-goal {𝓁}
+crc-fetch-returns k =
+  let i = bit_xor k.args.state k.args.byte % 256 in
+  grind (get_elem?-eq-get_or k.args.t.now 0, k.requires i omega)
+
+pub crc-extend-loop-i-preserved {𝓁} : crc-extend-loop-i-preserved-goal {𝓁}
+unfolding power
+crc-extend-loop-i-preserved k =
+  (grind, λ j bound.
+    let i = k.loop-i.i in
+    let split : (j < i) ⊎ (j ≡ i) = omega k.i.is in
+    elim split [
+      inl earlier ↦ grind (elements, k.loop-i.invariant.1 j earlier)
+      | inr here ↦
+        let next : k.args.k + 1 ≡ suc k.args.k = omega in
+        rw next (grind (elements, get_elem?-eq-get_or k.args.prev.now 0, k.requires.1 i k.loop-i-test.is))
+    ])
+
+swap : (a b p : ℕ) → bit_xor (bit_xor a b) p ≡ bit_xor (bit_xor a p) b
+swap a b p = bit_xor_assoc _ _ _ ∙ ap (bit_xor _) (bit_xor_comm _ _) ∙ sym (bit_xor_assoc _ _ _)
+
+linear : (a b : ℕ) → bit (bit_xor a b) ≡ bit_xor (bit a) (bit b)
+linear a b =
+  let x = a / 2 in
+  let y = b / 2 in
+  let p : ℕ = 0xedb88320 in
+  let both : bit_xor (bit_xor x p) (bit_xor y p) ≡ bit_xor x y =
+    sym (bit_xor_assoc _ _ _) ∙ ap (λ z. bit_xor z p) (swap x p y) ∙ bit_xor_cancel_right _ _ in
+  let left : bit_xor (bit_xor x p) y ≡ bit_xor (bit_xor x y) p = swap x p y in
+  let right = bit_xor_assoc x y p in
+  let low : bit_xor a b % 2 ≡ (a % 2 + b % 2) % 2 = omega (bit_xor_step a b) in
+  let high = bit_xor-div-two-pow 1 a b in
+  grind_qf only (low, high, both, left, right)
+
+-- Each zero byte shifts every existing contribution forward by one layer.
+abbrev Linear : (ℕ → ℕ) → Type 0
+Linear f = (a b : ℕ) → f (bit_xor a b) ≡ bit_xor (f a) (f b)
+
+twice : (f : ℕ → ℕ) → Linear f → Linear (λ x. f (f x))
+twice f law a b = ap f (law a b) ∙ law (f a) (f b)
+
+linear8 : Linear eight
+linear8 = twice _ (twice _ (twice bit linear))
+
+push : (x y a : ℕ) → step (bit_xor x y) a ≡ bit_xor (step x 0) (step y a)
+push x y a =
+  ap eight (bit_xor_assoc x y a) ∙ linear8 x (bit_xor y a)
+  ∙ ap (λ z. bit_xor (eight z) (step y a)) (sym (bit_xor-zero x))
+
+abbrev index : ℕ → ℕ → ℕ
+index x a = bit_xor x a % 256
+
+split-byte : (x a : ℕ) → a < 256 →
+  step x a ≡ bit_xor (power 0 (index x a)) (x / 256)
+unfolding power
+split-byte x a small =
+  let zero : a / 256 ≡ 0 = omega small in
+  let high : bit_xor x a / 256 ≡ x / 256 =
+    bit_xor-div-two-pow 8 x a ∙ ap (bit_xor _) zero ∙ bit_xor-zero _ in
+  sym (lookup (bit_xor x a)) ∙ ap (bit_xor _) high
+
+-- After four input bytes all 32 original state bits have shifted out.
+word : (x a b c d : ℕ) → x < 4294967296 → a < 256 → b < 256 → c < 256 → d < 256 →
+  step (step (step (step x a) b) c) d ≡
+    bit_xor (power 3 (index x a)) (bit_xor (power 2 (index (x / 256) b))
+      (bit_xor (power 1 (index (x / 65536) c)) (power 0 (index (x / 16777216) d))))
+unfolding power
+word x a b c d fits sa sb sc sd =
+  let y = x / 256 in
+  let z = x / 65536 in
+  let w = x / 16777216 in
+  let yz : y / 256 ≡ z = omega in
+  let zw : z / 256 ≡ w = omega in
+  let end : w / 256 ≡ 0 = omega fits in
+  let u = power 0 (index x a) in
+  let v = power 0 (index y b) in
+  let t = power 0 (index z c) in
+  let s1 = split-byte x a sa in
+  let s2 = ap (λ n. step n b) s1 ∙ push u y b
+    ∙ ap (bit_xor _) (split-byte y b sb ∙ ap (bit_xor _) yz) in
+  let s3 = ap (λ n. step n c) s2 ∙ push (step u 0) (bit_xor v z) c
+    ∙ ap (bit_xor _) (push v z c ∙ ap (bit_xor _) (split-byte z c sc ∙ ap (bit_xor _) zw)) in
+  ap (λ n. step n d) s3 ∙ push (step (step u 0) 0) (bit_xor (step v 0) (bit_xor t w)) d
+    ∙ ap (bit_xor _) (push (step v 0) (bit_xor t w) d
+      ∙ ap (bit_xor _) (push t w d
+        ∙ ap (bit_xor _) (split-byte w d sd ∙ ap (bit_xor _) end ∙ bit_xor-zero _)))
+
+pub crc-four-returns {𝓁} : crc-four-returns-goal {𝓁}
+crc-four-returns k =
+  ap₂ bit_xor k.fetch-x.ensures.value (ap₂ bit_xor k.fetch-y.ensures.value
+    (ap₂ bit_xor k.fetch-z.ensures.value k.fetch-w.ensures.value))
+  ∙ sym (word k.args.state k.args.a k.args.b k.args.c k.args.d
+              k.ranges.state k.ranges.a k.ranges.b k.ranges.c k.ranges.d)

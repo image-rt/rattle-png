@@ -1,3 +1,4 @@
+from Prim.Native.Nat use zero, suc
 from native.List use get_or
 from RattleGenerated.Prelude use ◌<◌, ◌≡◌
 from RattleGenerated.Prelude use ℕ, List, bit_xor, cond, eqb, ◌%◌, ◌/◌, ◌-◌
@@ -17,3 +18,11 @@ crc seed bytes = 0xffffffff - foldl step (0xffffffff - seed) bytes
 
 abbrev pub entries : List ℕ → ℕ → Type 0
 entries table n = (j : ℕ) → j < n → get_or table j 0 ≡ step j 0
+
+-- Advance one table entry through k additional zero bytes.
+unfoldable pub power : ℕ → ℕ → ℕ
+power zero j = step j 0
+power (suc k) j = step (power k j) 0
+
+abbrev pub layer : ℕ → List ℕ → ℕ → Type 0
+layer k table n = (j : ℕ) → j < n → get_or table j 0 ≡ power k j
