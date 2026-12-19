@@ -42,7 +42,18 @@ def main():
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
         prepare(folder)
-        subprocess.run([bazel, "build", f"//{folder}/deflate"], check=True)
+        driver = folder / "driver"
+        for name in ("src", "proofs"):
+            shutil.copytree(HERE / name, driver / name)
+        shutil.copy(ROOT / "pngcodec/src/frame.rt", driver / "src")
+        template = (HERE / "BUILD.template").read_text()
+        (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
+        subprocess.run([bazel, "build", f"//{driver}:stripes", "//bench:driver"], check=True)
+        output = ROOT / ".work/bench"
+        output.mkdir(parents=True, exist_ok=True)
+        for path, name in [(driver / "stripes", "stripes"), ("bench/driver", "rattle-png")]:
+            subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
+                           check=True)
 
 
 if __name__ == "__main__":

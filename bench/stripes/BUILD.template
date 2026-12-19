@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "stripes",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//png",
+        "//PREFIX/deflate",
+        "@rattle//third_party/adler2/checksum",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,117 @@
+//! Single-image experiment for trusted RGB8/RGBA8 fixtures, Paeth and level 6.
+#![targets("x86_64-linux")]
+
+use deflate::Kernels;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::time::Instant;
+
+mod frame;
+
+#[derive(Drop)]
+struct Piece {
+    stream: Vec<u8>,
+    size: usize,
+    adler: u32,
+}
+
+// Every stripe can read the preceding raw row directly, even at a split.
+fn piece(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize) -> Piece {
+    assert!(stride > 0 && row > 0 && row <= 268435456);
+    assert!(start < end && end <= pixels.len() && end <= 268435456);
+    let mut filtered = Vec::with_capacity(end - start + (end - start) / row);
+    let zero = Vec::zeroed(row);
+    let mut line = Vec::zeroed(row);
+    let mut at = start;
+    while at < end {
+        assert!(row <= end - at && (at == 0 || at >= row));
+        let prev = if at == 0 { zero.as_slice() } else { &pixels[at - row..at] };
+        png::filter_row(4, stride, prev, &pixels[at..at + row], &mut line);
+        filtered.push(4);
+        filtered.extend_from_slice(&line);
+        at += row;
+    }
+    let size = filtered.len();
+    assert!(size <= 268435456);
+    let capacity = size + 5 * (size / 65535 + 1);
+    let last = end == pixels.len();
+    let mut stream = Vec::zeroed(if last { capacity } else { capacity + size / 64 + 4096 });
+    let used = if last {
+        deflate::deflate(&filtered, 6, Kernels::None, &mut stream)
+    } else {
+        deflate::fragment(&filtered, 6, Kernels::None, &mut stream)
+    };
+    assert!(used <= stream.len());
+    stream.truncate(used);
+    Piece { stream, size, adler: checksum::adler32(&filtered) }
+}
+
+fn split(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, workers: usize) -> Vec<Piece> {
+    assert!(workers > 0 && workers <= 16 && start < end && end <= 268435456 && row > 0);
+    if workers == 1 {
+        let mut out = Vec::new();
+        out.push(piece(pixels, row, stride, start, end));
+        return out;
+    }
+    let n = workers / 2;
+    let rows = (end - start) / row;
+    assert!(rows >= workers && rows <= 268435456);
+    let cut = start + (rows * n / workers).checked_mul(row).unwrap();
+    let (mut left, right) = std::thread::join(
+        || split(pixels, row, stride, start, cut, n),
+        || split(pixels, row, stride, cut, end, workers - n),
+    );
+    for part in right { left.push(part); }
+    left
+}
+
+// Adler starts at (1, 0). Each byte of the suffix adds the prefix's
+// excess over that initial 1 to the running second sum.
+fn combine(prefix: u32, suffix: u32, length: usize) -> u32 {
+    let a = (prefix & 65535) as u64 + 65520;
+    let b = (prefix >> 16) as u64 + (suffix >> 16) as u64;
+    let lo = (a + (suffix & 65535) as u64) % 65521;
+    let hi = (b + a * (length % 65521) as u64) % 65521;
+    ((hi as u32) << 16) | lo as u32
+}
+
+fn encode(w: u32, h: u32, c: u8, input: &[u8], workers: usize) -> Vec<u8> {
+    let row = w as usize * c as usize;
+    assert!(w > 0 && h > 0 && (c == 3 || c == 4));
+    assert!(input.len() + h as usize <= 268435456);
+    assert!(row.checked_mul(h as usize) == Some(input.len()));
+    let pieces = split(input, row, c as usize, 0, input.len(), workers.min(h as usize));
+    let mut z = Vec::new();
+    z.extend_from_slice(&[0x78, 0x9c]);
+    let mut adler = 1;
+    for part in pieces {
+        z.extend_from_slice(&part.stream);
+        adler = combine(adler, part.adler, part.size);
+    }
+    z.extend_from_slice(&adler.to_be_bytes());
+    assert!(z.len() < 2147483648);
+    frame::wrap(w, h, c, &z)
+}
+
+#[unconfined]
+fn main() {
+    let mut args = std::env::args().skip(1);
+    assert!(args.next().unwrap() == "encode");
+    let w: u32 = args.next().unwrap().parse().unwrap();
+    let h: u32 = args.next().unwrap().parse().unwrap();
+    let c: u8 = args.next().unwrap().parse().unwrap();
+    let workers: usize = args.next().unwrap().parse().unwrap();
+    let size: usize = args.next().unwrap().parse().unwrap();
+    let path = args.next().unwrap();
+    let mut input = Vec::zeroed(size);
+    File::open(&path).unwrap().read_exact(&mut input).unwrap();
+    let mut gate = [0u8; 1];
+    eprintln!("ready");
+    io::stdin().read_exact(&mut gate).unwrap();
+    let start = Instant::now();
+    let out = encode(w, h, c, &input, workers);
+    let elapsed = start.elapsed();
+    eprintln!("{} {}", elapsed.as_nanos(), out.len());
+    io::stdin().read_exact(&mut gate).unwrap();
+    io::stdout().write_all(&out).unwrap();
+}
