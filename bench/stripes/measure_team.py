@@ -102,7 +102,12 @@ POOL_WIDTHS = {f"stripes-pool{k}": k for k in (2, 4, 8)}
 POOLS = {"pools": WARM[:2] + [("inplace-shift8", 8)] + [
     (name.replace("stripes-", "inplace-"), 8) for name in POOL_WIDTHS
 ]}
-CPU_STUDIES = {"pools": POOLS, "dispatch": DISPATCH, "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
+SHORTEN_DRIVERS = ("stripes-pool4", "stripes-whole", "stripes-whole4", "stripes-smooth")
+SHORTENING = {"shortening": WARM[:2] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in SHORTEN_DRIVERS
+]}
+CPU_STUDIES = {"shortening": SHORTENING, "pools": POOLS, "dispatch": DISPATCH,
+               "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
                "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
                "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
                "layout": LAYOUT, "index": INDEX, "alternating": ALTERNATING}
@@ -128,8 +133,9 @@ def binary(driver):
 
 def placement(driver, trial):
     """Rotate child thread placements on the two L3 groups of this 395."""
-    if binary(driver) in POOL_WIDTHS:
-        width = POOL_WIDTHS[binary(driver)]
+    name = binary(driver)
+    if name in POOL_WIDTHS or name in SHORTEN_DRIVERS:
+        width = POOL_WIDTHS.get(name, 4)
         # Give each task a pair of cores, then merge adjacent pairs
         # within each L3 domain. All tasks retain the same mask per batch.
         masks = [frozenset(range(base, base + width)) for base in range(0, 16, width)]
@@ -146,6 +152,8 @@ def placement(driver, trial):
 def command(name):
     if name in POOL_WIDTHS:
         name = "stripes-shift8"
+    if name in SHORTEN_DRIVERS:
+        return name, (SHIFT_CODES["stripes-shift8"],)
     if name in DISPATCH_CODES:
         return "stripes-dispatch", (DISPATCH_CODES[name],)
     if name in SHIFT_CODES:
@@ -250,6 +258,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--shortening", action="store_const", const=SHORTENING, dest="variants",
+                       help="compare optional shortening with two tasks per four cores")
     study.add_argument("--pools", action="store_const", const=POOLS, dest="variants",
                        help="compare Shift 8 on shared and partitioned CPU sets on the 395")
     study.add_argument("--dispatch", action="store_const", const=DISPATCH, dest="variants",
@@ -309,7 +319,7 @@ def main():
     allowed = os.sched_getaffinity(0)
     if args.waits and not mode_uses_cpu(args.variants):
         parser.error("--waits requires a study with CPU timing")
-    if args.variants is POOLS and allowed != set(range(16)):
+    if args.variants in (POOLS, SHORTENING) and allowed != set(range(16)):
         parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
     if args.variants is AFFINITY and not set(range(32)) <= allowed:
         parser.error("the affinity study requires CPUs 0 through 31")
