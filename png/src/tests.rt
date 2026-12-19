@@ -10,3 +10,14 @@ fn recognizes_signature()
     assert!(!has_signature(b"\x89PNG\r\n\x00\n"));
     assert!(!has_signature(b""));
 }
+
+#[test]
+fn checksum_vectors()
+    panics_only_if { ⊤ }
+{
+    assert!(crc32(0, b"") == 0);
+    assert!(crc32(0, b"123456789") == 0xcbf43926);
+    assert!(crc32(0, b"IEND") == 0xae426082);
+    assert!(crc32(crc32(0, b"1234"), b"56789") == 0xcbf43926);
+    assert!(crc32(0x12345678, b"") == 0x12345678);
+}

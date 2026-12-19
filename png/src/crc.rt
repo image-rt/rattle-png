@@ -1,0 +1,32 @@
+//! Reflected CRC-32 used over chunk type and payload, excluding the length.
+ghost { use Rattle.png.specs.Crc as model };
+
+#[inline]
+fn bit(state: u32) -> u32
+    ensures { result ≡ model.bit state }
+{
+    if state % 2 == 1 {
+        (state >> 1) ^ 0xedb88320
+    } else {
+        state >> 1
+    }
+}
+
+fn step(state: u32, byte: u8) -> u32
+    ensures { result ≡ model.step state byte }
+{
+    let x = state ^ byte as u32;
+    let y = bit(bit(bit(bit(x))));
+    bit(bit(bit(bit(y))))
+}
+
+/// Start at zero. A previous return value continues the same checksum.
+pub fn crc32(seed: u32, bytes: &[u8]) -> u32
+    ensures { result ≡ model.crc seed bytes.now }
+{
+    let mut state = !seed;
+    for &byte in bytes {
+        state = step(state, byte);
+    }
+    !state
+}

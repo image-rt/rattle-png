@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ℕ, List, bit_xor, cond, eqb, ◌%◌, ◌/◌, ◌-◌
+from std.List use foldl
+
+abbrev pub bit : ℕ → ℕ
+bit x = cond (eqb (x % 2) 1) (bit_xor (x / 2) 0xedb88320) (x / 2)
+
+abbrev pub step : ℕ → ℕ → ℕ
+step state byte =
+  let x = bit_xor state byte in
+  let y = bit (bit (bit (bit x))) in
+  bit (bit (bit (bit y)))
+
+abbrev pub crc : ℕ → List ℕ → ℕ
+crc seed bytes = 0xffffffff - foldl step (0xffffffff - seed) bytes

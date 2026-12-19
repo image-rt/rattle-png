@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.png.crate.given {𝓁} as given
+from Rattle.png.specs.Crc use step
+from RattleGenerated.Prelude use ◌≡◌, ◌-◌
+from std.List use foldl
+
+abbrev pub crc-crc32 : given.crc-crc32-given
+crc-crc32 = record {
+  loop-byte = λ now. foldl step now.state now.byte-iterator ≡ foldl step (0xffffffff - now.args.seed) now.bytes.now;
+}

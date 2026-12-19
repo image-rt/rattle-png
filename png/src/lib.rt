@@ -11,3 +11,6 @@ pub fn has_signature(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+mod crc;
+pub use crc::crc32;
