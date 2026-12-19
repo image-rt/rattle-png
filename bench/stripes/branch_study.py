@@ -1,4 +1,4 @@
-"""Locate user-space branch miss samples in the paired planner builds."""
+"""Sample user-space branch misses or cycles in the reverse planner studies."""
 import argparse
 from collections import Counter
 import csv
@@ -8,15 +8,16 @@ import subprocess
 import sys
 import tempfile
 
-from cost_study import DIMS
-from measure_team import COMBINED_DRIVERS, PHOTOS, command, run
+from cost_study import DIMS, read
+from measure_team import CARRY_DRIVERS, COMBINED_DRIVERS, PHOTOS, command, run
 
 PERIOD = 1009
+CYCLE_PERIOD = 100003
 FRAMES = 360
 SYMBOLS = ("deflate::wide_plan::add_up", "deflate::planned::hurry", "deflate::planned::follow")
 
 
-def sample_counts(lines):
+def symbol_counts(lines):
     counts = Counter()
     for line in lines:
         if not line.strip():
@@ -24,12 +25,39 @@ def sample_counts(lines):
         address, symbol = line.split(maxsplit=1)
         int(address, 16)
         counts[symbol.strip()] += 1
+    return counts
+
+
+def sample_counts(lines):
+    counts = symbol_counts(lines)
     if not all(counts[s] for s in SYMBOLS):
         raise ValueError("missing samples or unresolved symbols")
     return [sum(counts.values()), *(counts[s] for s in SYMBOLS)]
 
 
-def measure(folder, photos):
+def cycle_report(rows):
+    samples = {(i, d): Counter() for i in (1, 2) for d in CARRY_DRIVERS}
+    for row in rows:
+        key = int(row["pass"]), row["driver"]
+        name, n = row["symbol"], int(row["samples"])
+        if (key not in samples or not name or name in samples[key] or n <= 0
+                or int(row["period"]) != CYCLE_PERIOD or int(row["frames"]) != FRAMES):
+            raise ValueError("invalid cycle sample")
+        samples[key][name] = n
+    if not all(c[SYMBOLS[0]] for c in samples.values()):
+        raise ValueError("missing reverse planner cycle samples")
+    print("driver samples add_up share hurry follow")
+    for driver in CARRY_DRIVERS:
+        counts = samples[1, driver] + samples[2, driver]
+        total = sum(counts.values())
+        planner, fast, tail = (counts[s] for s in SYMBOLS)
+        print(driver, total, planner, f"{planner/total:.2%}", fast, tail)
+
+
+def measure(folder, photos, carry=False):
+    builds, event, period = COMBINED_DRIVERS, "branch-misses:u", PERIOD
+    if carry:
+        builds, event, period = CARRY_DRIVERS, "cycles:u", CYCLE_PERIOD
     path = folder / "frames"
     frames = [(name, raw) for group, name, dims, raw in run.cases(False, photos)
               if group == "photos" and dims == DIMS]
@@ -40,12 +68,16 @@ def measure(folder, photos):
             for _, raw in frames:
                 out.write(raw)
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["pass", "driver", "period", "frames", "samples", "add_up", "hurry", "follow"])
-    for trial, drivers in enumerate((COMBINED_DRIVERS, COMBINED_DRIVERS[::-1]), 1):
+    fields = ["pass", "driver", "period", "frames"]
+    if carry:
+        writer.writerow([*fields, "symbol", "samples"])
+    else:
+        writer.writerow([*fields, "samples", "add_up", "hurry", "follow"])
+    for trial, drivers in enumerate((builds, builds[::-1]), 1):
         for driver in drivers:
             exe, args = command(driver)
             data = folder / f"{driver}-{trial}.data"
-            cmd = ["perf", "record", "-B", "-o", data, "-e", "branch-misses:u", "-c", str(PERIOD),
+            cmd = ["perf", "record", "-B", "-o", data, "-e", event, "-c", str(period),
                    "--", run.BUILD / exe, "inplace", *map(str, DIMS), "8", str(math.prod(DIMS)), path,
                    *map(str, args), str(FRAMES)]
             result = subprocess.run(cmd, input=b"12"*FRAMES, stdout=subprocess.DEVNULL,
@@ -53,12 +85,28 @@ def measure(folder, photos):
             if result.stderr.splitlines().count(b"ready") != FRAMES:
                 raise RuntimeError((driver, result.stderr[-500:]))
             lines = subprocess.check_output(["perf", "script", "-i", data, "-F", "ip,sym"], text=True)
-            writer.writerow([trial, driver, PERIOD, FRAMES, *sample_counts(lines.splitlines())])
+            if carry:
+                counts = symbol_counts(lines.splitlines())
+                if not counts[SYMBOLS[0]]:
+                    raise ValueError("missing reverse planner cycle samples")
+                for symbol, n in counts.most_common():
+                    writer.writerow([trial, driver, period, FRAMES, symbol, n])
+            else:
+                writer.writerow([trial, driver, period, FRAMES, *sample_counts(lines.splitlines())])
             sys.stdout.flush()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--photos", type=Path, required=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        measure(Path(tmp), parser.parse_args().photos)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--photos", type=Path)
+    mode.add_argument("--report", help="summarize both passes of a carry cycle profile")
+    parser.add_argument("--carry", action="store_true", help="profile cycles by symbol for suffix variants")
+    args = parser.parse_args()
+    if args.report:
+        if not args.carry:
+            parser.error("--report requires --carry")
+        cycle_report(read(args.report))
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            measure(Path(tmp), args.photos, args.carry)

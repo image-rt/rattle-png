@@ -5,6 +5,7 @@ from itertools import product
 import random
 import unittest
 
+from branch_study import CYCLE_PERIOD, FRAMES, SYMBOLS, cycle_report, symbol_counts
 from cost_study import windows
 from measure_team import CARRY, CARRY_DRIVERS, command, placement
 from team_report import summarize
@@ -49,6 +50,19 @@ class Carry(ShiftOutput):
             frames = [patterned(521*4, lengths(513, workers), mask)
                       for mask in ((), (1, 2), (0, 1, 2))]
             self.compare(dims, workers, [noise, *frames, noise], CARRY_DRIVERS)
+
+    def test_cycles_include_unresolved_samples(self):
+        counts = symbol_counts(["a0 " + SYMBOLS[0], "b0 [unknown]", "fc [unknown]"])
+        rows = [{"pass": i, "driver": d, "symbol": s, "samples": n,
+                 "period": CYCLE_PERIOD, "frames": FRAMES}
+                for i in (1, 2) for d in CARRY_DRIVERS for s, n in counts.items()]
+        out = StringIO()
+        with redirect_stdout(out):
+            cycle_report(rows)
+            self.assertEqual(out.getvalue().count("6 2 33.33%"), len(CARRY_DRIVERS))
+            for invalid in (rows[1:], rows + rows[:1], [dict(rows[0], period=1)] + rows[1:]):
+                with self.assertRaises(ValueError):
+                    cycle_report(invalid)
 
     def test_rotation_and_identity(self):
         for trial in range(8):
