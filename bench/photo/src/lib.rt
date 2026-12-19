@@ -20,24 +20,29 @@ fn literals(data: &[u8], out: &mut [u8]) -> usize
     blocks.finish()
 }
 
-pub fn deflate(data: &[u8], out: &mut [u8], sample: bool) -> usize
+pub fn deflate(data: &[u8], out: &mut [u8], policy: u8) -> usize
     requires { deflate_bound (length data.now) ≤ length out.old }
     ensures { Deflated data.now out.new result }
 {
-    let size = if sample { pairs(data, out) } else { literals(data, out) };
+    let size = match policy {
+        0 => literals(data, out),
+        1 => pairs(data, out, false),
+        _ => pairs(data, out, true),
+    };
     if size <= data.len() + 5 * (data.len() / 65535 + 1) {
         return size;
     }
     store(data, out)
 }
 
-/// Sample one five-byte key per pair. A table hit is only a hint. Even when
+/// Sample five bytes every two positions or six bytes every eight. A table hit is only a hint. Even when
 /// the position wraps or the hash collides, verify the copy against the input.
 #[inline(always)]
-fn probe(data: &[u8], at: usize, heads: &mut [u32]) -> usize
+fn probe(data: &[u8], at: usize, heads: &mut [u32], sparse: bool) -> usize
     requires { (at + 8 ≤ length data.now) × (length heads.old ≡ 16384) }
 {
-    let key = bytes::load64(data, at).wrapping_mul(0x9e3779b185000000);
+    let factor = if sparse { 0x79b185ebca870000 } else { 0x9e3779b185000000 };
+    let key = bytes::load64(data, at).wrapping_mul(factor);
     let slot = ((key >> 50) & 16383) as usize;
     let entry = ((key >> 16).wrapping_add(at as u64) & 0xffff_ffff) as u32;
     let old = heads[slot];
@@ -45,7 +50,8 @@ fn probe(data: &[u8], at: usize, heads: &mut [u32]) -> usize
     entry.wrapping_sub(old) as usize
 }
 
-fn pairs(data: &[u8], out: &mut [u8]) -> usize
+#[inline(always)]
+fn pairs(data: &[u8], out: &mut [u8], sparse: bool) -> usize
     ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
 {
     let mut heads = Vec::zeroed(16384);
@@ -53,19 +59,26 @@ fn pairs(data: &[u8], out: &mut [u8]) -> usize
     let mut at = 0;
     'ranges: while data.len() - at >= 8 {
         let stop = at + (data.len() - at - 7).min(1024);
-        blocks.reserve(at, 1024);
+        blocks.reserve(at, 1028);
         'steps: while at < stop {
-            let distance = probe(data, at, &mut heads);
+            let distance = probe(data, at, &mut heads, sparse);
             if distance > 0 && distance <= 32768 && distance <= at {
                 let len = bytes::extend_match(data, at, at - distance, 0, (data.len() - at).min(258));
-                if len >= 5 {
+                if len >= (if sparse { 6 } else { 5 }) {
                     blocks.repeat(distance, len);
                     at += len;
                     continue;
                 }
             }
             blocks.pair(data[at], data[at + 1], 1);
-            at += 2;
+            if sparse {
+                blocks.pair(data[at + 2], data[at + 3], 1);
+                blocks.pair(data[at + 4], data[at + 5], 1);
+                blocks.pair(data[at + 6], data[at + 7], 1);
+                at += 8;
+            } else {
+                at += 2;
+            }
         }
     }
     blocks.reserve(at, data.len() - at);

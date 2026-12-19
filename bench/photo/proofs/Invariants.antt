@@ -23,6 +23,6 @@ pairs = record {
       (now.blocks.input ≡ now.data.now) × (now.blocks.last ≡ now.out.old)
       × (now.blocks.capacity ≡ 32768) × (now.blocks.at ≡ now.at)
       × (now.at ≤ length now.data.now) × (length now.heads ≡ 16384)
-      × (now.stop ≤ now.at + now.blocks.room);
+      × (now.stop + 4 ≤ now.at + now.blocks.room);
   steps-measure = λ now. now.stop - now.at;
 }

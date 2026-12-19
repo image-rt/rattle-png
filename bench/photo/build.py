@@ -50,7 +50,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="photo_") as tmp:
         root = Path(tmp).relative_to(ROOT)
         drivers = {"rattle-png": Path("bench/driver")}
-        for name, policy in [("literals", "false"), ("sampled", "true")]:
+        for name, policy in [("literals", 0), ("sampled", 1), ("sparse", 2)]:
             folder = root / name
             folder.mkdir()
             prepare(folder, policy)
