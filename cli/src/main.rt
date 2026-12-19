@@ -1,0 +1,52 @@
+//! A binary pipe. The library owns the PNG format and all validation.
+#![targets("x86_64-linux")]
+
+use std::io::{self, Read, Write};
+#[derive(Drop)]
+enum Command {
+    Encode(u32, u32, u8, u8, u8),
+    Decode,
+    Help,
+}
+
+fn command() -> Option<Command> {
+    let mut args = std::env::args().skip(1);
+    let cmd = match args.next()?.as_str() {
+        "encode" => Command::Encode(
+            args.next()?.parse().ok()?,
+            args.next()?.parse().ok()?,
+            args.next()?.parse().ok()?,
+            args.next()?.parse().ok()?,
+            args.next()?.parse().ok()?,
+        ),
+        "decode" => Command::Decode,
+        "--help" => Command::Help,
+        _ => return None,
+    };
+    if args.next().is_some() { None } else { Some(cmd) }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(cmd) = command() else {
+        eprintln!("Invalid arguments. Run rpng --help.");
+        return 2
+    };
+    if matches!(cmd, Command::Help) {
+        println!("rpng encode WIDTH HEIGHT CHANNELS FILTER LEVEL < pixels.raw > image.png");
+        println!("rpng decode < image.png > pixels.raw");
+        println!("Use 3 or 4 channels, filter 0..4 and compression level 0..10.");
+        return 0;
+    }
+    let mut input = Vec::new();
+    if io::stdin().read_to_end(&mut input).is_err() { return 1; }
+    let output = match cmd {
+        Command::Encode(w, h, c, f, l) => pngcodec::encode(w, h, c, &input, f, l),
+        Command::Decode => pngcodec::decode(&input).map(|image| image.pixels),
+        Command::Help => return 0,
+    };
+    match output {
+        Some(bytes) => if io::stdout().write_all(&bytes).is_ok() { 0 } else { 1 },
+        None => 2,
+    }
+}
