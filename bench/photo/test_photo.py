@@ -40,6 +40,22 @@ class Photo(unittest.TestCase):
             self.check_stream((pattern * (131072 // distance + 1))[:131072])
         self.check_stream((rng.randbytes(8192) + bytes(8192)) * 16)
 
+    def test_distance_reuse_across_full_matches(self):
+        # Five 997-pixel RGB scanlines including filter bytes, and an
+        # unaligned period to make sure this works off the sample grid.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "period"
+            for length in (14960, 14961):
+                raw = random.Random(98).randbytes(length) * 20
+                path.write_bytes(raw)
+                size = {}
+                for policy in ("seeded", "carry"):
+                    data = run.invoke(policy, "compress", (1, 1, 3), 6, path)[0]
+                    self.assertEqual(zlib.decompress(data), raw)
+                    size[policy] = len(data)
+                self.assertLess(size["carry"], size["seeded"])
+                self.assertLess(size["carry"], length * 2)
+
     def test_short_distances_on_flat_regions(self):
         # These ramps have long runs of zero residuals. A probe at the last
         # matched byte should avoid reusing a long distance on every copy.
