@@ -5,15 +5,16 @@
 [![AnTT scanline proof](https://img.shields.io/badge/AnTT-scanline%20round%20trip-6545a4)](png/specs/RoundTrip.antt)
 [![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-475569)](#build-and-test)
 
-An experimental PNG encoder and decoder for **non-interlaced RGB8 and RGBA8**.
-The library and command-line tool are written in Rattle. AnTT checks that all
-five PNG scanline filters are reversible for every row length and positive
-byte stride.
+A standalone **PNG encoder and decoder in Rattle** for non-interlaced RGB8
+and RGBA8 images. The library and CLI use [Rattle's zlib](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/zlib)
+and run on a single thread.
 
-The codec uses [Rattle's zlib](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/zlib)
-directly. It has no dependency on a host image pipeline or a C codec.
+AnTT checks that all five PNG filters are reversible, including the 16-lane
+SIMD Paeth encoder. It also checks CRC-32 against the bitwise recurrence.
+We test complete PNG round trips with independent decoders. An end-to-end
+proof remains open.
 
-[Quick start](#quick-start) · [Format support](#format-support) · [Proofs](#what-is-proved) · [Tests](#test-coverage) · [Benchmarks](bench/README.md)
+[Quick start](#quick-start) · [Format support](#format-support) · [Proofs](#what-is-proved) · [Build](#build-and-test) · [Tests](#test-coverage) · [Benchmarks](#benchmarks)
 
 ## Quick start
 
@@ -146,7 +147,7 @@ interoperability suite. Both commands honor `BAZEL` and otherwise look for
 - [Parallel encoder tests](bench/stripes/test_stripes.py) exercise 73 image
   and worker combinations with four readers and incremental inflation.
   These run separately with the [experiment build](bench/stripes/README.md).
-- [DEFLATE tests](bench/photo/test_photo.py) cover ten experimental
+- [DEFLATE tests](bench/photo/test_photo.py) cover eleven experimental
   policies, including match lengths and distances, fallback size limits,
   and repetitive data. [Three mutations](bench/photo/check_proofs.py)
   exercise the copy and size proofs. The adaptive studies also test
@@ -155,33 +156,25 @@ interoperability suite. Both commands honor `BAZEL` and otherwise look for
 
 ## Benchmarks
 
-[Adaptive search and parallel encoding](bench/results/adaptive.md) averaged
-10.26× and 11.42× over v0.1.0 on 24 Kodak photos with three workers.
-In the repeat, adaptive encoding took 1.009 ms versus 1.190 ms for level 1
-at the same worker count, with 2.22% larger PNGs. The [experimental driver](bench/photo/ADAPTIVE.md)
-can select workers automatically. The library and CLI retain their existing
-single-threaded compression levels.
+The [experimental encoder](bench/photo/ADAPTIVE.md) combines adaptive
+DEFLATE search with parallel encoding of a single image. On 24 Kodak
+photos, it chose three workers and averaged **10.26× and 11.42×** the
+speed of v0.1.0 across two runs. Files grew **5.93%**. These features
+are available through the benchmark drivers only.
 
-[Single-threaded DEFLATE](bench/results/deflate.md) compares four existing
-compression levels with ten experimental policies. On 24 Kodak photos
-level 1 encoded 2.73× as fast as level 6 with 3.58% larger files. Fixed
-stride search reached 3.58× with 5.96% larger files, but produced severe
-size regressions on repeating rows. All new policies stay in the
-[benchmark suite](bench/photo/README.md).
+| Encoder | Workers | Encode time | Peak RSS | Mean PNG size |
+|---|---:|---:|---:|---:|
+| v0.1.0, level 6 | 1 | 11.524 ms | 4.94 MiB | 659,586 B |
+| Current library, level 6 | 1 | 6.840 ms | 4.95 MiB | 659,586 B |
+| Current library, level 1 | 1 | 2.667 ms | 4.20 MiB | 683,210 B |
+| Parallel level 1 | 3 | 1.190 ms | 4.60 MiB | 683,486 B |
+| Adaptive search | 3 | 1.009 ms | 4.54 MiB | 698,673 B |
 
-[Single-image encoding](bench/results/stripes.md) measures the default
-16-lane Paeth filter and an experimental parallel encoder. On 24 Kodak
-photos, SIMD sped up filtering 3.59× and full encoding 1.15× over the
-previous scalar implementation with byte-identical files. Parallel DEFLATE
-remains in the benchmark suite.
+The table shows the [16-round repeat](bench/results/adaptive.md) on a
+shared AMD Ryzen AI Max+ 395. At the same worker count, adaptive search
+was 1.18× as fast as parallel level 1 with 2.22% larger files. Results
+vary with image content and CPU load.
 
-[Earlier runtime experiments](bench/results/runtime.md) compare the original
-codec with verified CRC slicing and a two-threshold Paeth predictor.
-On 24 Kodak photos those changes encoded 1.53× and decoded 2.45×
-as fast in an interleaved level 6 benchmark with byte-identical output.
-The report separates single-image latency from multi-process throughput.
-
-The [standalone suite](bench/README.md) compares rattle-png with Rust
-`png`, libpng and libspng on identical RGB8 and RGBA8 inputs. See the
-[v0.1.0 measurements and raw samples](bench/results/README.md) for compression
-levels 1 and 6, including encode and decode time, peak RSS and PNG size.
+- [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
+- Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
+  and [single-threaded DEFLATE](bench/results/deflate.md).
