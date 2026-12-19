@@ -7,7 +7,9 @@ import unittest
 from series import invoke, run
 
 
-class Team(unittest.TestCase):
+class Frames:
+    driver = "stripes-wide"
+
     def test_different_frames(self):
         rng = random.Random(685)
         with tempfile.TemporaryDirectory() as tmp:
@@ -17,14 +19,17 @@ class Team(unittest.TestCase):
                 noise = rng.randbytes(w * h * c)
                 frames = [noise, bytes(len(noise)), rng.randbytes(w * c) * h, noise]
                 batch.write_bytes(b"".join(frames))
-                for n in (1, 3, 8, 16):
-                    with self.subTest(dims=dims, n=n):
-                        results = invoke("stripes-wide", dims, n, batch, len(frames))
-                        for pixels, (png, *_) in zip(frames, results, strict=True):
-                            raw.write_bytes(pixels)
-                            single = run.invoke("stripes-wide", "encode", dims, n, raw)[0]
-                            self.assertEqual(png, single)
+                for n in (1, 3, 6, 7, 8, 16):
+                    for recycle in (False, True):
+                        with self.subTest(dims=dims, n=n, recycle=recycle):
+                            results = invoke(self.driver, dims, n, batch, len(frames), recycle=recycle)
+                            for pixels, (png, *_) in zip(frames, results, strict=True):
+                                raw.write_bytes(pixels)
+                                single = run.invoke(self.driver, "encode", dims, n, raw)[0]
+                                self.assertEqual(png, single)
 
+
+class Team(Frames, unittest.TestCase):
     def test_serial_controls_match_independent_calls(self):
         rng = random.Random(541)
         with tempfile.TemporaryDirectory() as tmp:

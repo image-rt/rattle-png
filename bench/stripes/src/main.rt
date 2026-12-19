@@ -126,10 +126,10 @@ fn encode(w: u32, h: u32, c: u8, input: &[u8], workers: usize) -> Vec<u8> {
     assert!(row.checked_mul(h as usize) == Some(input.len()));
     let workers = if workers == 0 { workers_for(input, row) } else { workers };
     let pieces = split(input, row, c as usize, 0, input.len(), workers.min(h as usize));
-    assemble(w, h, c, pieces)
+    assemble(w, h, c, pieces, Vec::new())
 }
 
-fn assemble(w: u32, h: u32, c: u8, pieces: Vec<Piece>) -> Vec<u8> {
+fn assemble(w: u32, h: u32, c: u8, pieces: Vec<Piece>, mut out: Vec<u8>) -> Vec<u8> {
     if pieces.len() == 1 {
         let part = &pieces[0];
         let mut z = Vec::new();
@@ -145,7 +145,8 @@ fn assemble(w: u32, h: u32, c: u8, pieces: Vec<Piece>) -> Vec<u8> {
     for part in &pieces {
         total = total.checked_add(part.stream.len() + 12).unwrap();
     }
-    let mut out = Vec::with_capacity(total);
+    out.truncate(0);
+    out.reserve_exact(total);
     frame::begin(&mut out, w, h, c);
     frame::chunk(&mut out, b"IDAT", &[0x78, 0x9c]);
     let mut adler = 1;
@@ -173,9 +174,9 @@ fn main() {
     let workers: usize = args.next().unwrap().parse().unwrap();
     let size: usize = args.next().unwrap().parse().unwrap();
     let path = args.next().unwrap();
-    if op == "team" {
+    if op == "team" || op == "recycle" {
         let count: usize = args.next().unwrap().parse().unwrap();
-        team::run(w, h, c, workers, size, File::open(&path).unwrap(), count);
+        team::run(w, h, c, workers, size, File::open(&path).unwrap(), count, op == "recycle");
         return;
     }
     assert!(op == "encode");

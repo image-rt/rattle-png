@@ -24,13 +24,14 @@ def read_image(proc, size):
     return bytes(data)
 
 
-def invoke(driver, dims, arg, source, count):
+def invoke(driver, dims, arg, source, count, *, recycle=False):
     """Return each PNG, its latency and the process RSS before and through that call."""
     w, h, c = dims
     size = w * h * c
     if count < 1 or source.stat().st_size != count * size:
         raise ValueError("expected complete frames of one shape")
-    cmd = [run.BUILD / driver, "team", *map(str, dims), str(arg), str(size), source, str(count)]
+    op = "recycle" if recycle else "team"
+    cmd = [run.BUILD / driver, op, *map(str, dims), str(arg), str(size), source, str(count)]
     results = []
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as proc:

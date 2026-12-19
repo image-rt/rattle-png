@@ -11,10 +11,12 @@ struct Team {
     input: RwLock<Vec<u8>>,
     slots: Vec<Mutex<Option<Piece>>>,
     gate: Barrier,
+    recycle: bool,
 }
 
 #[unconfined]
-pub fn run(w: u32, h: u32, c: u8, workers: usize, size: usize, file: File, count: usize) {
+pub fn run(w: u32, h: u32, c: u8, workers: usize, size: usize, file: File,
+           count: usize, recycle: bool) {
     let row = w as usize * c as usize;
     assert!(w > 0 && h > 0 && (c == 3 || c == 4));
     assert!(size <= 268435456 && size + h as usize <= 268435456);
@@ -25,7 +27,7 @@ pub fn run(w: u32, h: u32, c: u8, workers: usize, size: usize, file: File, count
     for _ in 0..n {
         slots.push(Mutex::new(None));
     }
-    let team = Team { input: RwLock::new(Vec::zeroed(size)), slots, gate: Barrier::new(n) };
+    let team = Team { input: RwLock::new(Vec::zeroed(size)), slots, gate: Barrier::new(n), recycle };
     serve(&team, w, h, c, 0, size, 0, n, count, Some(file));
 }
 
@@ -63,12 +65,30 @@ fn serve(team: &Team, w: u32, h: u32, c: u8, start: usize, end: usize, lane: usi
             for slot in &team.slots {
                 pieces.push(slot.lock().take().unwrap());
             }
-            let out = assemble(w, h, c, pieces);
+            // All readers dropped their guards before the second barrier.
+            // Only the caller (the rightmost leaf) can take the raw frame.
+            let storage = if team.recycle {
+                std::mem::replace(&mut *team.input.write(), Vec::new())
+            } else {
+                Vec::new()
+            };
+            let mut out = assemble(w, h, c, pieces, storage);
+            let used = out.len();
+            // Include restoring the next frame's writable space in the timer.
+            // Tiny or incompressible frames can produce a larger PNG.
+            if team.recycle && used < end {
+                out.extend_zeroed(end - used);
+            }
             let elapsed = clock.elapsed();
-            eprintln!("{} {}", elapsed.as_nanos(), out.len());
+            eprintln!("{} {}", elapsed.as_nanos(), used);
             io::stdin().read_exact(&mut gate).unwrap();
-            io::stdout().write_all(&out).unwrap();
+            assert!(used <= out.len());
+            io::stdout().write_all(&out[..used]).unwrap();
             io::stdout().flush().unwrap();
+            if team.recycle {
+                out.truncate(end);
+                *team.input.write() = out;
+            }
         }
     }
 }
