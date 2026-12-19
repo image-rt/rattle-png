@@ -12,6 +12,7 @@ MUTATIONS = (
     ("crc.rt", "0xedb88320", "0xedb88321", "crc-bit"),
     ("crc.rt", "t0, 0, state >> 24, d", "t0, 0, state >> 23, d", "crc-four"),
     ("predict.rt", "corner <= sum", "corner < sum", "predict-paeth"),
+    ("wide.rt", "simd_le(sum", "simd_lt(sum", "wide-predictors"),
     ("rows.rt", "wrapping_sub(p)", "wrapping_add(p)", "rows-filter_row"),
     ("rows.rt", "wrapping_add(p)", "wrapping_sub(p)", "rows-unfilter_row"),
 )
@@ -39,6 +40,10 @@ def main():
                 diagnostic = (f"{package.name}/proofs/Lib.antt:" in proc.stdout
                               and "word k.args.state" in proc.stdout
                               and "2 ^ 23" in proc.stdout)
+            if file == "wide.rt":
+                diagnostic = (f"{package.name}/proofs/Lib.antt:" in proc.stdout
+                              and "paeth (get_or k.args.left" in proc.stdout
+                              and "get_or k.cast.result" in proc.stdout)
             if file == "rows.rt":
                 step = "wrapping_add-coded" if function == "rows-filter_row" else "wrapping_sub-raw"
                 diagnostic |= all(s in proc.stdout for s in (

@@ -61,6 +61,20 @@ class Interop(unittest.TestCase):
                                            scanlines(raw, w, h, c, [mode]))
                         self.assertEqual(run("decode", data=image), raw)
 
+    def test_vector_head_body_and_tail(self):
+        rng = random.Random(591)
+        for c in (3, 4):
+            for w in range(1, 36):
+                with self.subTest(channels=c, width=w):
+                    # RGB visits every tail modulo 16. Include first-row zeroes,
+                    # equal neighbors, repeated rows and independent random bytes.
+                    line = rng.randbytes(w * c)
+                    pixels = bytes(w * c) + line * 2 + rng.randbytes(w * c) + bytes([255]) * w * c
+                    encoded = run("encode", w, 5, c, 4, 6, data=pixels)
+                    self.check_encoded(encoded, header(w, 5, 2 if c == 3 else 6),
+                                       scanlines(pixels, w, 5, c, [4]))
+                    self.assertEqual(run("decode", data=encoded), pixels)
+
     def test_multiple_deflate_blocks(self):
         # Cross a 65,535-byte stored block boundary and the 32 KiB history window.
         raw = random.Random(109).randbytes(256 * 128 * 4)
