@@ -295,6 +295,13 @@ and saved 3.3% CPU time with all 52 originals within the limit.
 It improved elapsed time by 0.7% and added two size misses on
 derived images. Both paths remain experimental.
 
+[Selecting match lengths and adjusting distance prices](bench/results/recovery.md)
+kept all 52 originals within 1% and matched Shift 8 on the same
+149 of 156 derived images. Across 192 Kodak rounds, Rebate averaged
+**12.46×** over warmed v0.1.0. It cut mean time by 0.75% against
+Shift 8 but increased P95 by 4.9%. Peak RSS reached 8,148 KiB in
+the mixed workload. Shift 8 remains the experimental baseline.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

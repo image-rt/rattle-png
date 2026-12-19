@@ -980,3 +980,50 @@ python3 bench/stripes/cost_study.py --shortening --windows .work/shortening-823[
 python3 bench/stripes/shortening_study.py --report .work/shortening-choices.csv \
     --timings .work/shortening-823[4-7].csv
 ```
+
+## Keeping the shorter candidate on selected stripes
+
+The [size recovery experiment](../results/recovery.md) keeps Shift 8
+row cuts and the two-workers-per-four-cores placement above. Shift4
+applies the grouped cover test alone. This must preserve the Shift 8
+bitstream. Whole4 gives the speed comparison when every ordinary wide
+step discards the shorter match.
+
+[Rebate](layout/rebate.patch) uses the same signed and capped sample
+as Smooth. Only stripes with mean below 3.5 and fewer than half zero
+samples use the full-match shortcut. They also subtract 64 units of
+1/256 bit from the estimated distance price shared by both planners.
+This only influences which tokens the planner selects. The estimator
+keeps the same DEFLATE symbols and extra bits. Other stripes use Shift4.
+
+The decision check encodes [Quarter](layout/quarter.patch) separately
+with both changes always on. For each stripe, W requires a complete
+Quarter IDAT and S requires a Shift 8 IDAT. The offline
+`undiscounted` control assembles the same choices with Whole4 in
+place of Quarter. Rust png decodes this control and every tested
+encoder output. The study also reverses the pixels within each row
+while preserving their channel order.
+
+Rattle checks that the shortcut implies a five-byte prefix class.
+The negative test raises the residual threshold from 3.5 to 5.5.
+Neither compression ratio nor latency is a theorem.
+
+Use the same serial controls and image directories as above.
+
+```sh
+python3 bench/stripes/build.py --shift
+for variant in whole4 shift4 quarter; do
+    python3 bench/stripes/build.py --shortening "$variant"
+done
+python3 bench/stripes/build.py --shortening rebate --check-proof
+python3 bench/stripes/test_recovery.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/index_study.py --recovery "${inputs[@]}" > .work/recovery-sizes.csv
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --recovery "${inputs[@]}" > .work/recovery-choices.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --recovery --rounds 8 \
+    --photos /path/to/kodak > .work/recovery-hw.csv
+for seed in 8240 8241 8242 8243 8246 8247 8248 8249; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --recovery --waits --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/recovery-$seed.csv"
+done
+```
