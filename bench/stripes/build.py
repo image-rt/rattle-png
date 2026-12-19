@@ -131,7 +131,17 @@ def check_writes(folder, bazel, flags):
 
 def check_loop_bound(folder, bazel, flags, mode, *, deferred=False):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode in ("plain-back", "plain-front"):
+    if mode in ("adjacent", "prepend"):
+        path = folder / "deflate/src/wide_plan.rt"
+        if mode == "adjacent":
+            marker, replacement = "(2 ≤ i) × (i ≤ 8)", "(1 ≤ i) × (i ≤ 8)"
+            function = "wide_plan-adjacent"
+            message = "Rejected an adjacent pair with no left position"
+        else:
+            marker, replacement = "(next & HIGH).wrapping_add(first)", "next.wrapping_add(first)"
+            function = "wide_plan-prepend"
+            message = "Rejected retaining the next token tag in a literal"
+    elif mode in ("plain-back", "plain-front"):
         path = folder / "deflate/src/wide_plan.rt"
         function = "wide_plan-ordinary"
         if mode == "plain-back":
@@ -200,10 +210,11 @@ def check_loop_bound(folder, bazel, flags, mode, *, deferred=False):
         marker, replacement = "if sum < samples * 5 { 5 }", "if sum < samples * 5 { 6 }"
         function = "stripe_key"
         message = "Rejected a stripe prefix longer than five bytes"
-    elif mode == "fused":
+    elif mode in ("fused", "fused-candidate"):
         path = folder / "deflate/src/wide_plan.rt"
-        marker, replacement = "255 + i < length costs.old", "254 + i < length costs.old"
-        function = "wide_plan-settle"
+        state = "now" if mode == "fused-candidate" else "old"
+        marker, replacement = f"255 + i < length costs.{state}", f"254 + i < length costs.{state}"
+        function = "wide_plan-candidate" if mode == "fused-candidate" else "wide_plan-settle"
         message = "Rejected a fused suffix lookup one word past the slice"
     elif mode == "pair":
         path = folder / "deflate/src/wide_plan.rt"
@@ -423,6 +434,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--adjacent", choices=("staged", "expanded"),
+                      help="stage both match prices or expand the scalar recurrence on Plain 8")
     mode.add_argument("--settle", choices=("roll8", "plain4", "plain8"),
                       help="vary the reverse loop width and cover checks on Single Write")
     mode.add_argument("--reach", choices=("flags16", "reach4", "flags16-reach4"),
@@ -475,6 +488,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.adjacent:
+            args.settle = "plain8"
         if args.settle or args.reach:
             args.writes = "singlewrite"
         if args.writes:
@@ -631,6 +646,12 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{patch}.patch"], check=True)
             binary = "stripes-" + args.settle
+        if args.adjacent:
+            patches = ("staged", "expanded") if args.adjacent == "expanded" else ("staged",)
+            for patch in patches:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "layout" / f"{patch}.patch"], check=True)
+            binary = "stripes-" + args.adjacent
         if args.reach:
             for patch in args.reach.split("-"):
                 subprocess.run(["git", "apply", "--directory", folder,
@@ -679,6 +700,9 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.adjacent:
+                for change in ("adjacent", "prepend"):
+                    check_loop_bound(folder, bazel, flags, change)
             if args.settle in ("plain4", "plain8"):
                 for change in ("plain-back", "plain-front"):
                     check_loop_bound(folder, bazel, flags, change)
@@ -704,7 +728,7 @@ def main():
             if args.layout == "stable":
                 check_loop_bound(folder, bazel, flags, "stable")
             if stable or args.layout in ("fused", "packed", "smallindex", "alternating"):
-                check_loop_bound(folder, bazel, flags, "fused")
+                check_loop_bound(folder, bazel, flags, "fused-candidate" if args.adjacent else "fused")
             if args.cost == "batch" or args.suffix in ("ordered", "dual", "pair"):
                 check_loop_bound(folder, bazel, flags, "pair" if args.suffix else "batch")
             if workspace:

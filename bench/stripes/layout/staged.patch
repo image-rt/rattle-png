@@ -1,0 +1,92 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -283,13 +283,11 @@
+     }
+ }
+
+-/// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
+-/// `costs` starts up to eight places earlier. Strip tags from both suffixes
+-/// before adding the signed shortening adjustment or comparing costs.
+-#[inline(always)]
+-fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
++/// Candidate before comparing with the literal at this position.
++#[inline(always)]
++fn candidate(i: usize, prices: &[u64], costs: &[u64]) -> u64
+     requires prices { (1 ≤ i) × (i ≤ 8) × (types.prices-PRICES ≤ length prices.now) }
+-    requires costs { 255 + i < length costs.old }
++    requires costs { 255 + i < length costs.now }
+ {
+     let step = costs[i];
+     let len = (step & 0xff) as usize;
+@@ -297,11 +295,49 @@
+         prices[SHORTER + len].wrapping_add(costs[len + i - 1] & HIGH),
+         costs[len + i] & HIGH,
+     );
+-    let best = step.wrapping_add(if less.cast_signed() < all.cast_signed() {
++    step.wrapping_add(if less.cast_signed() < all.cast_signed() {
+         less
+     } else {
+         all
+-    });
++    })
++}
++
++/// Prepending a literal keeps its tag, never the next token's tag.
++#[inline(always)]
++fn prepend(first: u64, next: u64) -> u64
++    ensures tag { result % 4294967296 ≡ first % 4294967296 }
++{
++    (next & HIGH).wrapping_add(first)
++}
++
++/// Compute both match prices before storing either result. An ordinary
++/// step has length zero (no match) or at least three. Neither lookup
++/// for the left position can read its right neighbor.
++#[inline(always)]
++fn adjacent(a: u8, b: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
++    requires prices { (2 ≤ i) × (i ≤ 8) × (types.prices-PRICES ≤ length prices.now) }
++    requires costs { 255 + i < length costs.old }
++{
++    let right = candidate(i, prices, costs);
++    let left = candidate(i - 1, prices, costs);
++    let first = prices[a as usize];
++    let last = prices[b as usize];
++    let high = least(right, rest.wrapping_add(last));
++    let low = least(left, prepend(first, high));
++    costs[i] = high;
++    costs[i - 1] = low;
++    low & HIGH
++}
++
++/// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
++/// `costs` starts up to eight places earlier. Strip tags from both suffixes
++/// before adding the signed shortening adjustment or comparing costs.
++#[inline(always)]
++fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
++    requires prices { (1 ≤ i) × (i ≤ 8) × (types.prices-PRICES ≤ length prices.now) }
++    requires costs { 255 + i < length costs.old }
++{
++    let best = candidate(i, prices, costs);
+     let best = least(best, rest.wrapping_add(prices[byte as usize]));
+     costs[i] = best;
+     best & HIGH
+@@ -342,14 +378,10 @@
+         'plain: while groups > 0 {
+             let end = groups * 8;
+             let (prices, costs) = table.split_at_mut(STEPS + end - 9);
+-            rest = settle(window[HERE + end - 1], 8, rest, prices, costs);
+-            rest = settle(window[HERE + end - 2], 7, rest, prices, costs);
+-            rest = settle(window[HERE + end - 3], 6, rest, prices, costs);
+-            rest = settle(window[HERE + end - 4], 5, rest, prices, costs);
+-            rest = settle(window[HERE + end - 5], 4, rest, prices, costs);
+-            rest = settle(window[HERE + end - 6], 3, rest, prices, costs);
+-            rest = settle(window[HERE + end - 7], 2, rest, prices, costs);
+-            rest = settle(window[HERE + end - 8], 1, rest, prices, costs);
++            rest = adjacent(window[HERE + end - 2], window[HERE + end - 1], 8, rest, prices, costs);
++            rest = adjacent(window[HERE + end - 4], window[HERE + end - 3], 6, rest, prices, costs);
++            rest = adjacent(window[HERE + end - 6], window[HERE + end - 5], 4, rest, prices, costs);
++            rest = adjacent(window[HERE + end - 8], window[HERE + end - 7], 2, rest, prices, costs);
+             groups -= 1;
+         }
+         return;

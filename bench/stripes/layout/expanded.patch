@@ -1,0 +1,16 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -322,8 +322,11 @@
+     let left = candidate(i - 1, prices, costs);
+     let first = prices[a as usize];
+     let last = prices[b as usize];
++    // The price carried in from the right now feeds both minima.
++    let local = least(left, prepend(first, right));
++    let both = prepend(first, last);
+     let high = least(right, rest.wrapping_add(last));
+-    let low = least(left, prepend(first, high));
++    let low = least(local, rest.wrapping_add(both));
+     costs[i] = high;
+     costs[i - 1] = low;
+     low & HIGH
