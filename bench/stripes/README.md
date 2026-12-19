@@ -1401,7 +1401,7 @@ taskset -c 0-15 python3 bench/stripes/shortening_study.py --settle "${inputs[@]}
 taskset -c 0-15 python3 bench/stripes/index_study.py --settle "${inputs[@]}" > .work/settle-sizes.csv
 taskset -c 5 python3 bench/stripes/reach_study.py --settle > .work/settle-runs.csv
 taskset -c 0-15 python3 bench/stripes/branch_study.py --settle --photos /path/to/kodak > .work/settle-profile.csv
-for seed in 8340 8341 8342 8343 8350 8351; do
+for seed in 8340 8341 8342 8343 8350 8351 8360 8361 8362 8363; do
     taskset -c 0-15 python3 bench/stripes/measure_team.py --settle --waits --rounds 24 \
         --seed "$seed" --photos /path/to/kodak --output ".work/settle-$seed.csv"
 done
