@@ -39,8 +39,8 @@ def marker(proc):
     return line
 
 
-def invoke(codec, op, dims, level, source):
-    cmd = [BUILD / codec, op, *map(str, dims), str(level), str(source.stat().st_size), source]
+def invoke(codec, op, dims, level, source, *extra):
+    cmd = [BUILD / codec, op, *map(str, dims), str(level), str(source.stat().st_size), source, *map(str, extra)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as proc:
         try:
