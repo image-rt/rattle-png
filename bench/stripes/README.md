@@ -1080,3 +1080,60 @@ done
 taskset -c 0-15 python3 bench/stripes/cost_study.py --emission --rounds 8 \
     --photos /path/to/kodak > .work/emission-hw.csv
 ```
+
+## Pairing reverse planning and token emission
+
+The [combined study](../results/combined.md) crosses three reverse
+planners with the ordinary token loop and Lead Fast. Every build
+keeps Shift 8 row cuts, level 6 parameters and the same CPU masks.
+
+| Reverse planner | Ordinary emission | Lead Fast |
+|---|---|---|
+| Shift 8 | `pool4` | `lead-fast` |
+| Shift4 | `shift4` | `lead-shift4` |
+| Min4 | `min4` | `lead-min4` |
+
+[Shift4](layout/whole4.patch) checks the four cover flags together
+and keeps the shorter match candidate. A cover can rewrite earlier
+positions, so the group falls back to the ordered single-step path
+if any flag is set. [Min4](layout/min4.patch) also checks the four
+ordinary length fields together. If every length is below four,
+shortening cannot produce a legal three-byte match. In this case
+the loop compares only the full candidate and the literal. Otherwise
+all four steps retain both lengths. The last positions of a part
+still use the ordinary single-step comparison.
+
+The Rattle contract on `minimum` states that a true result implies
+each low byte is at most three. Its AnTT proof uses the fact that
+taking the low byte commutes with bitwise OR, and that OR cannot
+decrease either unsigned operand. A negative test changes the
+threshold from four to five. This checks the predicate used by
+the fast path. PNG identity is checked independently by the harness.
+
+With the serial controls and image directories from the preceding
+studies, run
+
+```sh
+python3 bench/stripes/build.py --shift
+python3 bench/stripes/build.py --emission lead-fast
+python3 bench/stripes/build.py --shortening shift4
+python3 bench/stripes/build.py --combined lead-shift4
+python3 bench/stripes/build.py --combined min4
+python3 bench/stripes/build.py --combined lead-min4 --check-proof
+python3 bench/stripes/test_combined.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --combined "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --combined "${inputs[@]}" > .work/combined-sizes.csv
+taskset -c 0-15 python3 bench/stripes/branch_study.py --photos /path/to/kodak > .work/combined-profile.csv
+for seed in 8260 8261 8262 8263; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --combined --waits --rounds 16 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/combined-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --combined --rounds 12 \
+    --photos /path/to/kodak > .work/combined-hw.csv
+```
+
+A sweep rotates eight executables through all eight positions
+in both directions. The paired report compares each parallel build
+to Shift 8. It also compares the two emission loops within each
+planner and the planner changes with the same emission loop.

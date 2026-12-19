@@ -309,6 +309,12 @@ eight paired rotations. Mean latency fell 2.40% on the busy host,
 with little change in P95. The measured speedup over warmed v0.1.0
 was 4.02× in this run.
 
+[Pairing Lead Fast with three reverse planners](bench/results/combined.md)
+favored the original Shift 8 planner. With Lead Fast it averaged
+**1.131 ms** over 64 Kodak rounds, or 11.39× over warmed v0.1.0
+in that run. Both alternatives used more CPU time in all four
+paired sweeps. All six parallel builds preserved the PNG bytes.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
