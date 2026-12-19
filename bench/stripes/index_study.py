@@ -10,7 +10,7 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
+    REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
     RECOVERY_DRIVERS, SHORTEN_DRIVERS, SHIFT_BUILDS, SHIFT_IDENTICAL, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
 )
 from series import invoke, run
@@ -116,6 +116,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reach", action="store_true", help="compare long-match variants")
     mode.add_argument("--writes", action="store_true", help="compare grouped token writes")
     mode.add_argument("--tokens", action="store_true", help="compare deferred checks with Lead Fast")
     mode.add_argument("--carry", action="store_true", help="compare suffix prices with Lead Fast")
@@ -132,7 +133,9 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
-    if args.writes:
+    if args.reach:
+        variants = [(d, 8) for d in REACH_DRIVERS]
+    elif args.writes:
         variants = [(d, 8) for d in WRITE_DRIVERS]
     elif args.tokens:
         variants = [(d, 8) for d in TOKEN_DRIVERS]

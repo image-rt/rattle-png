@@ -9,11 +9,12 @@ import sys
 import tempfile
 
 from cost_study import DIMS, read
-from measure_team import WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, PHOTOS, command, run
+from measure_team import REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, PHOTOS, command, run
 
 PERIOD = 1009
 CYCLE_PERIOD = 100003
 FRAMES = 360
+LENGTHEN = "deflate::wide_plan::impl-WidePlan::lengthen"
 SYMBOLS = ("deflate::wide_plan::add_up", "deflate::planned::hurry", "deflate::planned::follow")
 
 
@@ -46,12 +47,16 @@ def cycle_report(rows, drivers=CARRY_DRIVERS):
         samples[key][name] = n
     if not all(c[SYMBOLS[0]] for c in samples.values()):
         raise ValueError("missing reverse planner cycle samples")
-    print("driver samples add_up share hurry follow")
+    reach = drivers == REACH_DRIVERS
+    if reach and not all(c[LENGTHEN] for c in samples.values()):
+        raise ValueError("missing lengthen cycle samples")
+    print("driver samples add_up share hurry follow" + (" lengthen share" if reach else ""))
     for driver in drivers:
         counts = samples[1, driver] + samples[2, driver]
         total = sum(counts.values())
         planner, fast, tail = (counts[s] for s in SYMBOLS)
-        print(driver, total, planner, f"{planner/total:.2%}", fast, tail)
+        extra = (counts[LENGTHEN], f"{counts[LENGTHEN]/total:.2%}") if reach else ()
+        print(driver, total, planner, f"{planner/total:.2%}", fast, tail, *extra)
 
 
 def measure(folder, photos, cycle_drivers=None):
@@ -104,6 +109,8 @@ if __name__ == "__main__":
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--carry", action="store_const", dest="drivers", const=CARRY_DRIVERS,
                        help="profile cycles by symbol for suffix variants")
+    study.add_argument("--reach", action="store_const", dest="drivers", const=REACH_DRIVERS,
+                       help="profile cycles by symbol for long matches")
     study.add_argument("--writes", action="store_const", dest="drivers", const=WRITE_DRIVERS,
                        help="profile cycles by symbol for grouped writes")
     study.add_argument("--tokens", action="store_const", dest="drivers", const=TOKEN_DRIVERS,
@@ -111,7 +118,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.report:
         if not args.drivers:
-            parser.error("--report requires --carry, --tokens or --writes")
+            parser.error("--report requires --carry, --tokens, --writes or --reach")
         cycle_report(read(args.report), args.drivers)
     else:
         with tempfile.TemporaryDirectory() as tmp:
