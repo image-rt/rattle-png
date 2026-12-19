@@ -1,0 +1,37 @@
+// Each cut is stored relative to its leftmost legal position. Neutral
+// means equal rows. A positive shift lends the left worker extra rows.
+#[never_panics]
+fn boundary(left: usize, right: usize, margin: usize, selective: bool) -> usize
+    requires { (left ≤ 128) × (right ≤ 128) × (margin ≤ 8) }
+    ensures { result ≤ 2 * margin }
+{
+    let gap = left.max(right) - left.min(right);
+    let step = if selective && gap < 16 { 0 } else { (gap / 2).min(margin) };
+    if right >= left { margin + step } else { margin - step }
+}
+
+// Compare vertically adjacent samples across the packed raw rows. A
+// stride coprime to 3 and 4 visits all channels of both image formats.
+fn weight(data: &[u8], row: usize) -> usize
+    ensures { result ≤ 128 }
+{
+    assert!(row > 0 && data.len() <= 268435456);
+    if data.len() <= row { return 100; }
+    let mut active = 0usize;
+    let mut rough = 0usize;
+    let mut j = 0;
+    while j < data.len() - row {
+        let a = data[j];
+        let b = data[j + row];
+        let delta = a.max(b) - a.min(b);
+        active = active.saturating_add((delta > 1) as usize);
+        rough = rough.saturating_add((delta > 3) as usize);
+        j += 511;
+    }
+    let count = (data.len() - row + 510) / 511;
+    assert!(active <= count && rough <= count);
+    if 6 * active < count { 72 }
+    else if 5 * active < 2 * count { 120 }
+    else if 2 * rough >= count && 4 * rough < 3 * count { 106 }
+    else { 100 }
+}

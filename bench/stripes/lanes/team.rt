@@ -1,0 +1,244 @@
+//! A persistent in-place team with bounded moves between adjacent stripes.
+use super::{assemble, piece, Piece};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::sync::{Barrier, Mutex};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Frame {
+    pixels: Vec<u8>,
+    begin: usize,
+    end: usize,
+    left: usize,
+    right: usize,
+    cost: usize,
+}
+
+#[derive(Drop)]
+struct Team {
+    frames: Vec<Mutex<Frame>>,
+    slots: Vec<Mutex<Option<(Piece, u128)>>>,
+    gate: Barrier,
+    history: usize,
+    margin: usize,
+    policy: usize,
+}
+
+// Reproduce the worker tree's default cuts for a serial reference.
+#[partial]
+fn lengths(rows: usize, workers: usize, sizes: &mut Vec<usize>) {
+    assert!(workers > 0 && workers <= 16 && rows >= workers && rows <= 268435456);
+    if workers == 1 {
+        sizes.push(rows);
+    } else {
+        let n = workers / 2;
+        let cut = rows * n / workers;
+        lengths(cut, n, sizes);
+        lengths(rows - cut, workers - n, sizes);
+    }
+}
+
+fn settings(row: usize, height: usize, n: usize, policy: usize) -> (usize, usize) {
+    assert!(n > 0 && policy <= 2);
+    let history = super::choose(4096, row, height, n);
+    let (overlap, _) = super::overlap(history, row);
+    let margin = if policy == 0 || history == 0 { 0 } else { (height / n / 18).min(8).min((height / n).saturating_sub(overlap + 1) / 2) };
+    assert!(margin == 0 || height / n >= 2 * margin + overlap + 1);
+    (history, margin)
+}
+
+#[partial]
+pub fn reference(w: u32, h: u32, c: u8, input: &[u8], workers: usize, mode: usize) -> Vec<u8> {
+    let row = w as usize * c as usize;
+    assert!(row > 0 && row <= 268435456 && h > 0 && input.len() <= 268435456);
+    let n = workers.min(h as usize);
+    let policy = mode % 10;
+    let (history, margin) = settings(row, h as usize, n, policy);
+    let mut sizes = Vec::new();
+    lengths(h as usize, n, &mut sizes);
+    let mut costs = Vec::new();
+    let mut at = 0usize;
+    for size in &sizes {
+        let end = at.checked_add(row.checked_mul(*size).unwrap()).unwrap();
+        assert!(at <= end && end <= input.len());
+        costs.push(weight(&input[at..end], row));
+        at = end;
+    }
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut base = 0usize;
+    for i in 0..n {
+        assert!(i < sizes.len() && i < 16);
+        base = base.checked_add(row.checked_mul(sizes[i]).unwrap()).unwrap();
+        let end = if i + 1 == n {
+            base
+        } else {
+            assert!(i + 1 < costs.len() && costs[i] <= 128 && costs[i + 1] <= 128 && margin <= 8);
+            let b = boundary(costs[i], costs[i + 1], margin, policy == 2);
+            base.checked_sub(row * margin).unwrap().checked_add(row * b).unwrap()
+        };
+        parts.push(piece(input, row, c as usize, start, end, history));
+        start = end;
+    }
+    assemble(w, h, c, parts, Vec::new())
+}
+
+#[unconfined]
+pub fn run(w: u32, h: u32, c: u8, workers: usize, size: usize, file: File,
+           count: usize, recycle: bool, inplace: bool, mode: usize) {
+    let row = w as usize * c as usize;
+    assert!(inplace && !recycle && w > 0 && h > 0 && (c == 3 || c == 4));
+    assert!(size <= 268435456 && size + h as usize <= 268435456);
+    assert!(row.checked_mul(h as usize) == Some(size));
+    assert!(workers > 0 && workers <= 16 && mode <= 12);
+    let n = workers.min(h as usize);
+    let (history, margin) = settings(row, h as usize, n, mode % 10);
+    let mut slots = Vec::new();
+    let mut frames = Vec::new();
+    for _ in 0..n {
+        frames.push(Mutex::new(Frame { pixels: Vec::new(), begin: 0, end: 0,
+                                       left: margin, right: margin, cost: 100 }));
+        slots.push(Mutex::new(None));
+    }
+    let team = Team { history, margin, slots, gate: Barrier::new(n), frames, policy: mode };
+    serve(&team, w, h, c, 0, size, 0, n, count, Some(file));
+}
+
+#[unconfined]
+fn serve(team: &Team, w: u32, h: u32, c: u8, start: usize, end: usize, lane: usize,
+         workers: usize, count: usize, mut file: Option<File>) {
+    let row = w as usize * c as usize;
+    assert!(workers > 0 && workers <= 16 && start < end && end <= 268435456 && row > 0);
+    if workers > 1 {
+        let (n, cut) = super::partition(start, end, row, workers);
+        let right = lane.checked_add(n).unwrap();
+        let rest = workers.checked_sub(n).unwrap();
+        std::thread::join(
+            || serve(team, w, h, c, start, cut, lane, n, count, None),
+            || serve(team, w, h, c, cut, end, right, rest, count, file),
+        );
+        return;
+    }
+    assert!(row <= 268435456 && team.margin <= 8 && lane < team.frames.len());
+    let history = if lane == 0 { 0 } else { team.history };
+    let (overlap, offset) = super::overlap(history, row);
+    let padded = (end - start) / row + overlap + 2 * team.margin;
+    let length = row + padded * (row + 1);
+    {
+        let mut frame = team.frames[lane].lock();
+        let mut pixels = Vec::with_capacity(if file.is_some() { end.max(length) } else { length });
+        pixels.extend_zeroed(length);
+        frame.pixels = pixels;
+        frame.begin = row * (team.margin + 1 + overlap);
+        frame.end = row * (team.margin + 1 + overlap) + end - start;
+    }
+    let mut gate = [0u8; 1];
+    team.gate.wait();
+    for _ in 0..count {
+        if let Some(reader) = &mut file {
+            for slot in &team.frames {
+                let mut frame = slot.lock();
+                let (a, b) = (frame.begin, frame.end);
+                assert!(a <= b && b <= frame.pixels.len());
+                reader.read_exact(&mut frame.pixels[a..b]).unwrap();
+            }
+            eprintln!("ready");
+            io::stdin().read_exact(&mut gate).unwrap();
+        }
+        let clock = Instant::now();
+        if file.is_some() {
+            route(team, row);
+        }
+        let setup = if team.policy >= 10 { clock.elapsed().as_nanos() } else { 0 };
+        team.gate.wait();
+        let work = Instant::now();
+        let part = {
+            let mut frame = team.frames[lane].lock();
+            let (a, b) = (frame.left, frame.right);
+            assert!(a <= 16 && b <= 16 && padded >= 2 * team.margin && c > 0);
+            let rows = padded - 2 * team.margin + b;
+            assert!(rows >= a);
+            let rows = rows - a;
+            assert!(rows <= 268435456);
+            let lo = row * a;
+            let hi = (lo + row + row * rows).checked_add(rows).unwrap();
+            assert!(hi <= frame.pixels.len());
+            let data = &mut frame.pixels[lo..hi];
+            filter_backwards(data, rows, row, c as usize);
+            assert!(data.len() >= row + offset);
+            super::with_history(&data[row + offset..], history, lane == 0, file.is_some())
+        };
+        let elapsed = if team.policy >= 10 { work.elapsed().as_nanos() } else { 0 };
+        assert!(lane < team.slots.len());
+        *team.slots[lane].lock() = Some((part, elapsed));
+        team.gate.wait();
+        if file.is_some() {
+            let mut pieces = Vec::new();
+            let mut times = Vec::new();
+            for slot in &team.slots {
+                let (part, ns) = slot.lock().take().unwrap();
+                if team.policy >= 10 { times.push(ns); }
+                pieces.push(part);
+            }
+            let storage = std::mem::replace(&mut team.frames[lane].lock().pixels, Vec::new());
+            let mut out = assemble(w, h, c, pieces, storage);
+            let used = out.len();
+            if used < length { out.extend_zeroed(length - used); }
+            let duration = clock.elapsed();
+            eprintln!("{} {}", duration.as_nanos(), used);
+            if team.policy >= 10 {
+                eprintln!("{}", setup);
+                for ns in times { eprintln!("{}", ns); }
+            }
+            io::stdin().read_exact(&mut gate).unwrap();
+            assert!(used <= out.len());
+            io::stdout().write_all(&out[..used]).unwrap();
+            io::stdout().flush().unwrap();
+            out.truncate(length);
+            team.frames[lane].lock().pixels = out;
+        }
+    }
+}
+
+// The only writer before dispatch is the caller. Interior cuts are
+// expressed in rows from the left edge of the shared margin.
+#[partial]
+fn route(team: &Team, row: usize) {
+    let margin = team.margin;
+    assert!(margin <= 8 && row > 0 && row <= 268435456 && !team.frames.is_empty());
+    let (overlap, _) = super::overlap(team.history, row);
+    if margin > 0 {
+        for slot in &team.frames {
+            let mut frame = slot.lock();
+            let (a, b) = (frame.begin, frame.end);
+            assert!(a <= b && b <= frame.pixels.len());
+            frame.cost = weight(&frame.pixels[a..b], row);
+        }
+    }
+    {
+        let mut first = team.frames[0].lock();
+        let a = margin * row;
+        assert!(a + row <= first.pixels.len());
+        first.pixels[a..a + row].fill(0);
+    }
+    for i in 1..team.frames.len() {
+        assert!(i >= 1 && i < team.frames.len());
+        let mut left = team.frames[i - 1].lock();
+        let mut right = team.frames[i].lock();
+        assert!(left.cost <= 128 && right.cost <= 128);
+        let cut = boundary(left.cost, right.cost, margin, team.policy % 10 == 2);
+        left.right = cut;
+        right.left = cut;
+        let (a, b) = (left.end, right.begin);
+        assert!(a <= left.pixels.len() && b <= right.pixels.len());
+        if cut > margin {
+            let bytes = row * (cut - margin);
+            assert!(bytes <= left.pixels.len() - a && bytes <= right.pixels.len() - b);
+            left.pixels[a..a + bytes].copy_from_slice(&right.pixels[b..b + bytes]);
+        }
+        let prefix = (1 + overlap + margin).saturating_sub(cut) * row;
+        assert!(prefix <= a && prefix <= b);
+        right.pixels[b - prefix..b].copy_from_slice(&left.pixels[a - prefix..a]);
+    }
+}

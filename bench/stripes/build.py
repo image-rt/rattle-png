@@ -118,6 +118,24 @@ def check_history(folder, bazel, flags):
     print("Rejected search restarting before the end of the history")
 
 
+def check_boundary(driver, bazel, flags):
+    """Moving past the reserved row margin must fail the postcondition."""
+    path = driver / "src/team.rt"
+    source = path.read_text()
+    marker = "margin + step }"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing boundary shift")
+    path.write_text(source.replace(marker, "margin + step + 1 }"))
+    try:
+        result = subprocess.run([bazel, "build", *flags, f"//{driver}:stripes"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0 or "error: `team-boundary` has goals" not in result.stdout:
+            raise RuntimeError(result.stdout)
+    finally:
+        path.write_text(source)
+    print("Rejected a cut beyond the reserved margin")
+
+
 def check_destination(driver, bazel, flags):
     """An in-bounds write one byte too early can destroy the preceding row."""
     path = driver / "src/team.rt"
@@ -185,6 +203,8 @@ def main():
                       help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--residual20", action="store_true",
                       help="sample Paeth residuals with a 20 Ki-token queue")
+    mode.add_argument("--lanes", action="store_true",
+                      help="measure bounded shifts of the in-place stripe boundaries")
     mode.add_argument("--majority", action="store_true",
                       help="use the fraction of small residuals to select history search keys")
     mode.add_argument("--history", action="store_true",
@@ -199,7 +219,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        history = args.history or args.majority
+        majority = args.majority or args.lanes
+        history = args.history or majority
         sampled = args.residual or args.residual20 or history
         balanced = args.balanced or args.short or sampled
         compact = args.compact or balanced
@@ -210,7 +231,7 @@ def main():
             if balanced:
                 expand_search(folder, 20 if args.residual20 or history else 24)
             if args.short or sampled:
-                select_keys(folder, sampled, args.majority)
+                select_keys(folder, sampled, majority)
         driver = folder / "driver"
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
@@ -223,6 +244,15 @@ def main():
                 subprocess.run(["git", "apply", "--directory", base, HERE / patch], check=True)
                 path = crate / "src" / ("main.rt" if crate == driver else "lib.rt")
                 path.write_text(path.read_text() + (HERE / extra).read_text())
+        if args.lanes:
+            lanes = HERE / "lanes"
+            subprocess.run(["git", "apply", "--directory", driver, lanes / "driver.patch"], check=True)
+            team = driver / "src/team.rt"
+            marker = "// The destination starts"
+            original = team.read_text()
+            filtering = original[original.index(marker):]
+            team.write_text((lanes / "team.rt").read_text() + "\n" +
+                            (lanes / "plan.rt").read_text() + "\n" + filtering)
         binary = "stripes"
         if args.single_idat:
             (driver / "src/team.rt").unlink()
@@ -234,7 +264,8 @@ def main():
                 (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
         if wide:
-            profiles = ("compact", "balanced", "short", "residual", "residual20", "history", "majority")
+            profiles = ("compact", "balanced", "short", "residual", "residual20",
+                        "history", "majority", "lanes")
             profile = next((name for name in profiles if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
@@ -258,6 +289,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.lanes:
+                check_boundary(driver, bazel, flags)
             if not args.single_idat:
                 check_destination(driver, bazel, flags)
             if history:

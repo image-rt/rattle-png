@@ -1,0 +1,22 @@
+--- a/src/main.rt
++++ b/src/main.rt
+@@ -199,5 +199,5 @@
+     io::stdin().read_exact(&mut gate).unwrap();
+     let start = Instant::now();
+-    let out = encode(w, h, c, &input, workers, requested);
++    let out = team::reference(w, h, c, &input, workers, requested);
+     let elapsed = start.elapsed();
+     eprintln!("{} {}", elapsed.as_nanos(), out.len());
+@@ -232,6 +232,10 @@
+     assert!(size <= 268435456);
+     let skip = 5 + history;
+-    let mut stream = Vec::zeroed(skip + size + size / 64 + 4096);
+-    let used = deflate::seeded(data, history, last, &mut stream);
++    let mut stream = Vec::zeroed(skip + size - size / 8);
++    let mut used = deflate::seeded(data, history, last, &mut stream);
++    if used > stream.len() {
++        stream = Vec::zeroed(skip + size + size / 64 + 4096);
++        used = deflate::seeded(data, history, last, &mut stream);
++    }
+     assert!(skip <= used && used <= stream.len());
+     stream.truncate(used);
