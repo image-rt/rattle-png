@@ -19,6 +19,10 @@ MEMORY = {"memory": WARM[:2] + [
     (driver, n) for n in (6, 7, 8)
     for driver in ("stripes-wide", "recycle-wide", "stripes-compact", "recycle-compact")
 ]}
+BALANCED = {"balanced": WARM[:2] + [
+    (driver, n) for n in (5, 6, 7)
+    for driver in ("recycle-wide", "recycle-compact", "recycle-balanced")
+]}
 FIELDS = ("mode", "driver", "threads", "round", "position", "image", "width", "height",
           "channels", "ns", "base_kib", "peak_kib", "bytes", "input_sha256", "output_sha256")
 PHOTOS = {f"kodim{i:02}" for i in range(1, 25)}
@@ -99,8 +103,11 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--memory", action="store_true",
-                        help="pair compact and full planners with both buffer policies")
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--balanced", action="store_const", const=BALANCED, dest="variants",
+                       help="trade some of the saved memory for a larger search table")
+    study.add_argument("--memory", action="store_const", const=MEMORY, dest="variants",
+                       help="pair compact and full planners with both buffer policies")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--photos", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -111,7 +118,7 @@ def main():
             "w", dir=args.output.parent, newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(FIELDS)
-        measure(Path(tmp), args.photos, args.rounds, writer, MEMORY if args.memory else STANDARD)
+        measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD)
         f.flush()
         os.link(f.name, args.output)
 
