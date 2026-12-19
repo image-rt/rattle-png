@@ -70,6 +70,24 @@ def select_keys(folder, sampled, majority=False):
     path.write_text(source)
 
 
+def stable_keys(folder, mode):
+    """Choose one prefix per stripe or force a constant for IDAT comparisons."""
+    path = folder / "deflate/src/lib.rt"
+    source = path.read_text()
+    sampler = (HERE / "majority.rt").read_text()
+    if source.count(sampler) != 1:
+        raise ValueError("expected the majority sampler")
+    if mode == "stable":
+        source = source.replace(sampler, (HERE / "stable.rt").read_text())
+    for arg in ("data", "&data[history..]"):
+        marker = f"(3, residual_key({arg}))"
+        if source.count(marker) != 1:
+            raise ValueError("expected one key pair per entry point")
+        keys = f"stripe_keys({arg})" if mode == "stable" else f"({mode[-1]}, {mode[-1]})"
+        source = source.replace(marker, keys)
+    path.write_text(source)
+
+
 def check_final_flag(folder, bazel):
     """The open-prefix proof must reject a final stored block."""
     path = folder / "blocks/src/lib.rt"
@@ -86,8 +104,13 @@ def check_final_flag(folder, bazel):
 
 
 def check_loop_bound(folder, bazel, flags, mode):
-    """Weaken a planner precondition by one and require a failed proof."""
-    if mode == "fused":
+    """Mutate a selector or planner bound and require a failed proof."""
+    if mode == "stable":
+        path = folder / "deflate/src/lib.rt"
+        marker, replacement = "if sum < samples * 5 { 5 }", "if sum < samples * 5 { 6 }"
+        function = "stripe_key"
+        message = "Rejected a stripe prefix longer than five bytes"
+    elif mode == "fused":
         path = folder / "deflate/src/wide_plan.rt"
         marker, replacement = "255 + i < length costs.old", "254 + i < length costs.old"
         function = "wide_plan-settle"
@@ -104,7 +127,7 @@ def check_loop_bound(folder, bazel, flags, mode):
         message = "Rejected four literal writes with only three bytes left"
     source = path.read_text()
     if source.count(marker) != 1:
-        raise RuntimeError("missing grouped access bound")
+        raise RuntimeError("missing proof mutation target")
     path.write_text(source.replace(marker, replacement))
     try:
         result = subprocess.run([bazel, "build", *flags, f"//{folder}/deflate"],
@@ -282,8 +305,9 @@ def main():
                       help="sample Paeth residuals with a 20 Ki-token queue")
     mode.add_argument("--handoff", action="store_true",
                       help="compare a completion barrier and alternating result slots")
-    mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating"),
-                      help="reuse offsets, pack costs and optionally retain 15-bit hashes")
+    mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
+                                            "stable", "fixed3", "fixed4", "fixed5"),
+                      help="vary planner storage, hash widths and stripe prefix lengths")
     mode.add_argument("--suffix", choices=("ordered", "dual", "pair", "guards"),
                       help="compare paired suffix costs and vectorized cover checks")
     mode.add_argument("--cost", choices=("literal", "batch", "quads"),
@@ -400,11 +424,15 @@ def main():
             subprocess.run(["git", "apply", "--directory", folder,
                             HERE / "cost" / f"{args.cost}.patch"], check=True)
             binary = "stripes-" + args.cost
+        stable = args.layout in ("stable", "fixed3", "fixed4", "fixed5")
         if args.layout:
-            both = args.layout in ("packed", "smallindex", "alternating")
+            both = stable or args.layout in ("packed", "smallindex", "alternating")
             patches = ("fused", "shared") if both else (args.layout,)
-            if args.layout == "alternating":
+            if stable or args.layout == "alternating":
                 patches += ("alternating",)
+            if stable:
+                stable_keys(folder, args.layout)
+                patches += ("stable",)
             for patch in patches:
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{patch}.patch"], check=True)
@@ -433,7 +461,9 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
-            if args.layout in ("fused", "packed", "smallindex", "alternating"):
+            if args.layout == "stable":
+                check_loop_bound(folder, bazel, flags, "stable")
+            if stable or args.layout in ("fused", "packed", "smallindex", "alternating"):
                 check_loop_bound(folder, bazel, flags, "fused")
             if args.cost == "batch" or args.suffix in ("ordered", "dual", "pair"):
                 check_loop_bound(folder, bazel, flags, "pair" if args.suffix else "batch")

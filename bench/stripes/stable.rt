@@ -1,0 +1,25 @@
+// Sample the stripe after the first filter byte, excluding the dictionary.
+// Cap magnitudes so a few sharp edges do not dominate the choice.
+fn stripe_key(data: &[u8]) -> u32
+    ensures { (3 ≤ result) × (result ≤ 5) }
+{
+    if data.len() <= 1 {
+        return 5;
+    }
+    let mut sum = 0usize;
+    let mut zeros = 0usize;
+    for chunk in data[1..].chunks(64) {
+        assert!(!chunk.is_empty());
+        let byte = chunk[0] as usize;
+        sum = sum.saturating_add(byte.min(256 - byte).min(16));
+        zeros = zeros.saturating_add((byte == 0) as usize);
+    }
+    let samples = 1 + (data.len() - 2) / 64;
+    if sum < samples * 5 { 5 } else if sum < samples * 8 && zeros <= (samples - 1) / 16 { 4 } else { 3 }
+}
+
+// Keep the same link prefix across changes to the block price model.
+fn stripe_keys(data: &[u8]) -> (u32, u32) {
+    let key = stripe_key(data);
+    (key, key)
+}

@@ -1,0 +1,12 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# planned.rt portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See ../cost/LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -418,5 +418,5 @@
+         }
+         // Links run ahead only in a wide plan, which has no short ones.
+-        let linked = if is_dear == was_dear {
++        let linked = if is_dear == was_dear || (!has_short && effort.keys.0 == effort.keys.1) {
+             links.next
+         } else {
