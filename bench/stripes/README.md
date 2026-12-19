@@ -1137,3 +1137,57 @@ A sweep rotates eight executables through all eight positions
 in both directions. The paired report compares each parallel build
 to Shift 8. It also compares the two emission loops within each
 planner and the planner changes with the same emission loop.
+
+## Carrying the suffix price
+
+The reverse planner walks from right to left. At each position it
+writes the smaller of two unsigned 64-bit words. The high half holds
+the price and the low half records the token. Comparing both halves
+preserves the original tie break. Only the price contributes to the
+literal candidate one position earlier.
+
+Lead Fast clears the low half of the winner before the next addition.
+The following experiments keep Lead Fast and the original cover checks
+and change how this price reaches the next step.
+
+* [SplitMin](layout/splitmin.patch) computes a second minimum using
+  only the high halves. The incoming price has zero low bits, so
+  clearing the literal tag before adding cannot change the high half,
+  even if the addition wraps.
+* [SplitCmp](layout/splitcmp.patch) uses the same packed comparison
+  for the write and for selecting between the two masked prices.
+* [Carry32](layout/carry32.patch) passes an unshifted price in a
+  64-bit register. After a covering match it also reloads the price
+  in this form. The next step shifts it back before adding the literal.
+  Rattle proves that the separate minimum of the two prices equals
+  the packed winner divided by 2³². The negative test shifts the
+  match by 33 bits instead of 32.
+
+The proof concerns the local Carry32 result. The following tests check
+the entire PNG against Lead Fast, including after long matches and
+when reusing workers. Use the serial controls and directories from
+the preceding study.
+
+```sh
+python3 bench/stripes/build.py --emission lead-fast
+python3 bench/stripes/build.py --carry splitmin
+python3 bench/stripes/build.py --carry splitcmp
+python3 bench/stripes/build.py --carry carry32 --check-proof
+python3 bench/stripes/test_carry.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --carry "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --carry "${inputs[@]}" > .work/carry-sizes.csv
+taskset -c 0-15 python3 bench/stripes/branch_study.py --carry --photos /path/to/kodak > .work/carry-profile.csv
+for seed in 8270 8271 8272 8273; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --carry --waits --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/carry-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --carry --rounds 8 \
+    --photos /path/to/kodak > .work/carry-hw.csv
+```
+
+A complete rotation puts each of the six executables in every
+position in both directions over 12 rounds. Each paired comparison
+uses the parallel Lead Fast control in the same rotation. The
+[results](../results/carry.md) include the commands for reading
+the archived timings, hardware counters and cycle samples.

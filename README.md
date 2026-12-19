@@ -315,6 +315,13 @@ favored the original Shift 8 planner. With Lead Fast it averaged
 in that run. Both alternatives used more CPU time in all four
 paired sweeps. All six parallel builds preserved the PNG bytes.
 
+[Separating the next suffix price from the stored token](bench/results/carry.md)
+reduced pooled mean latency by 4.31% with Carry32 in a separate
+96-round run on a busy host. Carry32 used more CPU time in all
+eight paired rotations and raised P95 latency by 6.32%. The four
+parallel builds produced identical PNGs and reached the same peak
+RSS on the mixed inputs. Lead Fast remains the parallel reference.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
