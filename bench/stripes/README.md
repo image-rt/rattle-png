@@ -1313,3 +1313,51 @@ The last command requires the Zen 5 `ls_dispatch` events shown by
 unit. They do not measure bytes transferred to DRAM. See the
 [results](../results/writes.md) for the paired comparisons and a
 replay using only archived data.
+
+## Long-match flags and backward updates
+
+The wide planner records a flag for every potential match of at
+least eight bytes. The next pass scans these flags backwards.
+Both changes below start from Single Write and keep the scan
+order, match search and stripe boundaries fixed.
+
+* [Flags 16](layout/flags16.patch) extracts 16 high bits at a time
+  and stores two little-endian bytes. The contract checks the bit
+  position and available space after seven bytes of padding.
+* [Reach 4](layout/reach4.patch) always updates the first four
+  positions. If a match reaches back fewer than four bytes, the
+  index for each of the other twelve lanes is below 16. These
+  indices select zero masks, so the old code rewrote unchanged
+  words. The new branch skips those three vectors together.
+
+The combined build checks both contracts. The negative tests
+shift the bitmap by a byte and skip the first active lane at
+distance four. Use the serial controls and image sets above.
+
+```sh
+python3 bench/stripes/build.py --writes singlewrite
+for mode in flags16 reach4; do
+    python3 bench/stripes/build.py --reach "$mode"
+done
+python3 bench/stripes/build.py --reach flags16-reach4 --check-proof
+python3 bench/stripes/test_reach.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --reach "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --reach "${inputs[@]}" > .work/reach-sizes.csv
+taskset -c 5 python3 bench/stripes/reach_study.py > .work/reach-runs.csv
+taskset -c 0-15 python3 bench/stripes/branch_study.py --reach --photos /path/to/kodak > .work/reach-profile.csv
+for seed in 8320 8321 8322 8323 8330 8331; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --reach --waits --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/reach-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --reach --rounds 8 \
+    --photos /path/to/kodak > .work/reach-hw.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --reach --memory-ops --rounds 8 \
+    --photos /path/to/kodak > .work/reach-ops.csv
+```
+
+The single-worker study generates RGB rows with controlled runs
+of repeated Paeth residuals. It verifies identical PNG bytes and
+decodes each reference before collecting counters. The photo
+study rotates all six builds forward and backward in 12 rounds.
+Use complete rotations when comparing mean, CPU and P95 times.
