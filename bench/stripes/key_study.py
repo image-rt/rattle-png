@@ -7,7 +7,7 @@ import sys
 import tempfile
 import zlib
 
-from series import run
+from series import invoke, run
 
 
 def short_key(rows):
@@ -79,18 +79,40 @@ def measure(folder, dims, pixels, workers=6):
             deflated_size(stripes, True))
 
 
+def inplace_sizes(folder, dims, pixels):
+    """Check a seventh worker and the smaller queue on the same size controls."""
+    raw = folder / "raw"
+    raw.write_bytes(pixels)
+    rows = run.invoke("rattle-png", "filter", dims, 6, raw)[0]
+    sizes = []
+    for driver in ("stripes-residual", "stripes-residual20"):
+        for n in (6, 7):
+            png = invoke(driver, dims, n, raw, 1, inplace=True)[0][0]
+            if run.residuals(png, dims) != rows or png != run.invoke(driver, "encode", dims, n, raw)[0]:
+                raise ValueError((driver, n, "in-place encoding changed the PNG"))
+            sizes.append(len(png))
+    return sizes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--photos", type=Path, required=True)
     parser.add_argument("--holdout", type=Path, help="additional JPEGs to center-crop to 768 by 512")
+    parser.add_argument("--inplace", action="store_true",
+                        help="also compare both in-place token limits at six and seven workers")
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
+    extra = ("inplace24_6", "inplace24_7", "inplace20_6", "inplace20_7") if args.inplace else ()
     writer.writerow(("group", "image", "input_sha256", "original", "balanced", "short", "sampled",
-                     "choices", "zlib_reset", "zlib_history"))
+                     "choices", "zlib_reset", "zlib_history", *extra))
     with tempfile.TemporaryDirectory() as tmp:
+        def record(group, name, dims, raw):
+            checks = inplace_sizes(Path(tmp), dims, raw) if args.inplace else ()
+            writer.writerow((group, name, *measure(Path(tmp), dims, raw), *checks))
+
         for group, name, dims, raw in run.cases(False, args.photos):
             if group == "photos":
-                writer.writerow((group, name, *measure(Path(tmp), dims, raw)))
+                record(group, name, dims, raw)
         if args.holdout:
             paths = sorted(args.holdout.resolve().glob("*.jpg"))
             if not paths:
@@ -98,7 +120,7 @@ def main():
             for path in paths:
                 raw = subprocess.check_output(["magick", path, "-resize", "768x512^", "-gravity",
                                                "center", "-extent", "768x512", "-depth", "8", "rgb:-"])
-                writer.writerow(("holdout", path.stem, *measure(Path(tmp), (768, 512, 3), raw)))
+                record("holdout", path.stem, (768, 512, 3), raw)
 
 
 if __name__ == "__main__":
