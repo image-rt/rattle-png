@@ -11,7 +11,8 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    COST_BINARIES, SUFFIX_BINARIES, PLACED, WORKER_BINARIES, binary, command, order, placement,
+    COST_BINARIES, LAYOUT_BINARIES, SUFFIX_BINARIES, PLACED, WORKER_BINARIES,
+    binary, command, order, placement,
 )
 from series import invoke, run
 from team_report import read
@@ -23,6 +24,7 @@ LEAN = [(driver, 15) for driver in WORKER_BINARIES]
 HANDOFF = [("stripes-lean", 15)] + [(name, command(binary(name))[1][0]) for name, _ in PLACED]
 COST = [("stripes-handoff", 1)] + [(name, 1) for name in COST_BINARIES]
 SUFFIX = [("stripes-handoff", 1)] + [(name, 1) for name in SUFFIX_BINARIES]
+LAYOUT = [("stripes-handoff", 1)] + [(name, 1) for name in LAYOUT_BINARIES]
 SYNTHETIC = {"noise", "mixed"}
 LONG = {"cycle", "reverse"}
 
@@ -67,7 +69,9 @@ def measure(path, group, dims, frames, writer, rounds, variants, timed):
                 writer.writerow(row + [ns] if timed else row)
 
 
-def profiles(lean, handoff, cost, suffix):
+def profiles(lean, handoff, cost, suffix, layout=False):
+    if layout:
+        return LAYOUT
     if suffix:
         return SUFFIX
     if cost:
@@ -75,9 +79,9 @@ def profiles(lean, handoff, cost, suffix):
     return HANDOFF if handoff else LEAN if lean else VARIANTS
 
 
-def report(rows, reference, lean=False, timed=False, handoff=False, cost=False, suffix=False):
+def report(rows, reference, lean=False, timed=False, handoff=False, cost=False, suffix=False, layout=False):
     """Check PNG identity, peak KiB and optional latency by sequence."""
-    variants = profiles(lean, handoff, cost, suffix)
+    variants = profiles(lean, handoff, cost, suffix, layout)
     synthetic = SYNTHETIC | LONG if variants is not VARIANTS else SYNTHETIC
     fixed = {(r["group"], r["image"]): (r["input_sha256"], r["output_sha256"], int(r["bytes"]))
              for r in reference if r["policy"] == "fixed"}
@@ -135,6 +139,8 @@ def report(rows, reference, lean=False, timed=False, handoff=False, cost=False, 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--layout", action="store_true",
+                       help="compare planner storage layouts")
     study.add_argument("--suffix", action="store_true",
                        help="compare handoff with the suffix planners")
     study.add_argument("--cost", action="store_true",
@@ -154,7 +160,8 @@ def main():
     parser.add_argument("--unseen", type=Path)
     args = parser.parse_args()
     if args.report:
-        return report(read(args.report), read(args.reference), args.lean, args.timed, args.handoff, args.cost, args.suffix)
+        return report(read(args.report), read(args.reference), args.lean, args.timed, args.handoff,
+                      args.cost, args.suffix, args.layout)
     if not args.photos or args.rounds < 1:
         parser.error("need a photo directory and positive rounds")
     grouped = defaultdict(list)
@@ -163,7 +170,7 @@ def main():
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["trial", "group", "width", "height", "channels", "driver", "mask", "position", "image",
                      "input_sha256", "output_sha256", "bytes", "base_kib", "peak_kib"] + (["ns"] if args.timed else []))
-    variants = profiles(args.lean, args.handoff, args.cost, args.suffix)
+    variants = profiles(args.lean, args.handoff, args.cost, args.suffix, args.layout)
     with tempfile.TemporaryDirectory() as tmp:
         for group, dims, frames in batches(grouped, variants is not VARIANTS):
             measure(Path(tmp) / "raw", group, dims, frames, writer, args.rounds,

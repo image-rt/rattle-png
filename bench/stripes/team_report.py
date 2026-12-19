@@ -7,7 +7,7 @@ import sys
 
 from measure_team import (
     AFFINITY, BALANCED, BUDGET, GUARDED, HISTORY, INPLACE, KEYS, LANES, MAJORITY, MEMORY,
-    COST_BINARIES, SUFFIX_BINARIES, CPU_STUDIES, PHOTOS, PLACED, STANDARD, WORKER_BINARIES, binary,
+    LOOP_BINARIES, CPU_STUDIES, PHOTOS, PLACED, STANDARD, WORKER_BINARIES, binary,
 )
 
 
@@ -39,7 +39,7 @@ def summarize(rows):
         if inputs.setdefault(name, source) != source:
             raise ValueError("changed input")
         identity = binary(driver).replace("stripes-guarded-", "stripes-")
-        if ((driver, n) in PLACED or identity in COST_BINARIES or identity in SUFFIX_BINARIES
+        if ((driver, n) in PLACED or identity in LOOP_BINARIES
                 or identity == "stripes-fixed" or identity.startswith(WORKER_BINARIES)):
             identity = "stripes-majority4"
         key = name, identity if identity.startswith("stripes-") else "serial", n

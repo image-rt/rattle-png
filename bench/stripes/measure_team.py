@@ -65,6 +65,8 @@ HANDOFF = {"handoff": [v for v in PLACEMENT["placement"]
                        if v not in PLACED or v[0].endswith("-free")]}
 COST_BINARIES = ("stripes-literal", "stripes-batch", "stripes-quads")
 SUFFIX_BINARIES = ("stripes-quads", "stripes-ordered", "stripes-dual", "stripes-pair", "stripes-guards")
+LAYOUT_BINARIES = ("stripes-quads", "stripes-guards", "stripes-shared", "stripes-fused", "stripes-packed")
+LOOP_BINARIES = frozenset(COST_BINARIES + SUFFIX_BINARIES + LAYOUT_BINARIES)
 
 
 def loop_study(names):
@@ -75,8 +77,10 @@ def loop_study(names):
 
 COST = {"cost": loop_study(COST_BINARIES)}
 SUFFIX = {"suffix": loop_study(SUFFIX_BINARIES)}
+LAYOUT = {"layout": loop_study(LAYOUT_BINARIES)}
 CPU_STUDIES = {"workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
-               "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX}
+               "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
+               "layout": LAYOUT}
 WORKER_BINARIES = ("stripes-workspace", "stripes-reserved", "stripes-direct", "stripes-lean")
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
@@ -109,7 +113,7 @@ def placement(driver, trial):
 
 
 def command(name):
-    if name in COST_BINARIES or name in SUFFIX_BINARIES:
+    if name in LOOP_BINARIES:
         return name, (PROTOCOLS["handoff"],)
     for protocol, code in PROTOCOLS.items():
         if name.startswith(f"stripes-{protocol}-"):
@@ -209,6 +213,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--layout", action="store_const", const=LAYOUT, dest="variants",
+                       help="compare shared offsets and packed token costs")
     study.add_argument("--suffix", action="store_const", const=SUFFIX, dest="variants",
                        help="compare suffix recurrences and vectorized cover flags")
     study.add_argument("--cost", action="store_const", const=COST, dest="variants",

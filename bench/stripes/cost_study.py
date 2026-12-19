@@ -12,17 +12,21 @@ import subprocess
 import sys
 import tempfile
 
-from measure_team import COST, COST_BINARIES, SUFFIX, SUFFIX_BINARIES, PHOTOS, order, run
+from measure_team import (
+    COST, COST_BINARIES, LAYOUT, LAYOUT_BINARIES, SUFFIX, SUFFIX_BINARIES, PHOTOS, order, run,
+)
 from team_report import pool, read, summarize
 
 DRIVERS = ("stripes-handoff", *COST_BINARIES)
 SUFFIX_DRIVERS = ("stripes-handoff", *SUFFIX_BINARIES)
+LAYOUT_DRIVERS = ("stripes-handoff", *LAYOUT_BINARIES)
+CACHE = ("L1-dcache-loads", "L1-dcache-load-misses", "dTLB-load-misses", "cache-misses")
 EVENTS = ("cycles", "instructions", "branches", "branch-misses")
 DIMS = (768, 512, 3)
 FRAMES = 18 * 6
 
 
-def counters(lines):
+def counters(lines, events=EVENTS):
     values = {}
     for row in csv.reader(lines):
         if not row or row[0].startswith("#"):
@@ -31,12 +35,12 @@ def counters(lines):
         if key in values or not row[2].endswith(":u") or not float(row[4]) >= 99.0:
             raise ValueError("duplicate, unfiltered or multiplexed event")
         values[key] = int(row[0])
-    if set(values) != set(EVENTS) or min(values.values()) <= 0:
+    if set(values) != set(events) or min(values.values()) <= 0:
         raise ValueError("incomplete hardware counters")
-    return [values[k] for k in EVENTS]
+    return [values[k] for k in events]
 
 
-def measure(folder, photos, rounds, drivers=DRIVERS):
+def measure(folder, photos, rounds, drivers=DRIVERS, events=EVENTS):
     path, stats = folder / "raw", folder / "stats"
     frames = [(name, raw) for group, name, dims, raw in run.cases(False, photos)
               if group == "photos" and dims == DIMS]
@@ -46,27 +50,27 @@ def measure(folder, photos, rounds, drivers=DRIVERS):
         for _ in range(FRAMES // len(frames)):
             for _, raw in frames:
                 out.write(raw)
-    events = "{" + ",".join(k + ":u" for k in EVENTS) + "}"
+    group_spec = "{" + ",".join(k + ":u" for k in events) + "}"
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["round", "driver", "frames", *EVENTS])
+    writer.writerow(["round", "driver", "frames", *events])
     for i in range(rounds):
         for driver in order(drivers, i):
-            cmd = ["perf", "stat", "-x", ",", "-o", stats, "-e", events, "--", run.BUILD / driver,
+            cmd = ["perf", "stat", "-x", ",", "-o", stats, "-e", group_spec, "--", run.BUILD / driver,
                    "inplace", *map(str, DIMS), "7", str(math.prod(DIMS)), path, "1", str(FRAMES)]
             result = subprocess.run(cmd, input=b"12" * FRAMES, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.PIPE, env=dict(os.environ, LC_ALL="C"))
             markers = result.stderr.splitlines()
             if result.returncode or len(markers) != FRAMES * 2 or markers[::2] != [b"ready"] * FRAMES:
                 raise RuntimeError((driver, result.stderr[-500:]))
-            writer.writerow([i + 1, driver, FRAMES, *counters(stats.read_text().splitlines())])
+            writer.writerow([i + 1, driver, FRAMES, *counters(stats.read_text().splitlines(), events)])
             sys.stdout.flush()
 
 
-def report(rows, drivers=DRIVERS):
+def report(rows, drivers=DRIVERS, events=EVENTS):
     samples = {}
     for row in rows:
         key = int(row["round"]), row["driver"]
-        values = [int(row[k]) for k in EVENTS]
+        values = [int(row[k]) for k in events]
         if key in samples or int(row["frames"]) != FRAMES or min(values) <= 0:
             raise ValueError("invalid counter sample")
         samples[key] = values
@@ -74,7 +78,7 @@ def report(rows, drivers=DRIVERS):
     if not rounds or set(samples) != {(i+1, d) for i in range(rounds) for d in drivers}:
         raise ValueError("incomplete counter trials")
     print("Median events per frame over", rounds, "rounds")
-    print("driver", *EVENTS)
+    print("driver", *events)
     for driver in drivers:
         columns = zip(*(samples[i+1, driver] for i in range(rounds)), strict=True)
         print(driver, *(round(median(col) / FRAMES) for col in columns))
@@ -119,18 +123,25 @@ def main():
     mode.add_argument("--photos", type=Path)
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
-    parser.add_argument("--suffix", action="store_true", help="use the paired suffix study drivers")
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--layout", action="store_true", help="compare planner storage layouts")
+    parser.add_argument("--cache", action="store_true", help="count cache events in a separate pass")
+    study.add_argument("--suffix", action="store_true", help="use the paired suffix study drivers")
     parser.add_argument("--rounds", type=int, default=8)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("need positive rounds")
-    drivers = SUFFIX_DRIVERS if args.suffix else DRIVERS
+    drivers = LAYOUT_DRIVERS if args.layout else SUFFIX_DRIVERS if args.suffix else DRIVERS
+    events = CACHE if args.cache else EVENTS
     if args.windows:
-        return windows([list(read(path)) for path in args.windows], SUFFIX if args.suffix else COST)
+        if args.cache:
+            parser.error("--windows takes timing data")
+        matrix = LAYOUT if args.layout else SUFFIX if args.suffix else COST
+        return windows([list(read(path)) for path in args.windows], matrix)
     if args.report:
-        return report(read(args.report), drivers)
+        return report(read(args.report), drivers, events)
     with tempfile.TemporaryDirectory() as tmp:
-        measure(Path(tmp), args.photos, args.rounds, drivers)
+        measure(Path(tmp), args.photos, args.rounds, drivers, events)
 
 
 if __name__ == "__main__":

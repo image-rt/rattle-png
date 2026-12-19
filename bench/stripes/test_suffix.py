@@ -13,13 +13,15 @@ from test_lanes import retry_frame
 from test_team_report import fixtures
 
 
-class Suffix(unittest.TestCase):
+class CompareFrames:
+    """Compare all encoders with handoff and decode the matching PNG once."""
+
     def compare(self, dims, workers, frames):
         with tempfile.TemporaryDirectory() as tmp:
             batch, png = Path(tmp) / "batch", Path(tmp) / "out.png"
             batch.write_bytes(b"".join(frames))
             expected = None
-            for driver in SUFFIX_DRIVERS:
+            for driver in self.drivers:
                 calls = invoke(driver, dims, workers, batch, len(frames), 1, inplace=True)
                 for i, ((actual, *_), raw) in enumerate(zip(calls, frames, strict=True)):
                     if expected is None:
@@ -29,6 +31,10 @@ class Suffix(unittest.TestCase):
                         self.assertTrue(actual == expected[i], (dims, workers, driver, i))
                 if expected is None:
                     expected = [r[0] for r in calls]
+
+
+class Suffix(CompareFrames, unittest.TestCase):
+    drivers = SUFFIX_DRIVERS
 
     def test_matches_across_parts_and_cover_lanes(self):
         # On a single row Paeth predicts the previous pixel. Construct
