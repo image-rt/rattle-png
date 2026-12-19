@@ -3,8 +3,10 @@
 Compare a single in-memory encode or decode in rattle-png, Rust
 [image-png](https://github.com/image-rs/image-png) (crate `png`),
 libpng and libspng. The benchmark lives outside the library build.
-[Measured results and raw samples](results/README.md) cover two compression
+[Original v0.1.0 results and raw samples](results/README.md) cover two compression
 levels and four workloads.
+[Runtime experiments](results/runtime.md) compare the original and
+optimized Rattle builds and include the parallel throughput measurements.
 
 ## Run from the repository root
 

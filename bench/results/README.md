@@ -1,4 +1,6 @@
-# Single-call PNG measurements
+# Single-call PNG measurements for v0.1.0
+
+See the [runtime experiments](runtime.md) for the newer CRC and Paeth paths.
 
 On 24 Kodak photographs at fixed Paeth and level 6, rattle-png encoded in
 12.34 ms per image versus 58.50 ms for Rust `png`. Its files averaged

@@ -78,7 +78,7 @@ unfilter_row(filter_row(raw, previous), previous) = raw
 
 | Claim | Checked artifact |
 | --- | --- |
-| The incremental checksum follows the reflected CRC-32 recurrence | [Model](png/specs/Crc.antt) · [Implementation](png/src/crc.rt) |
+| The incremental checksum follows the reflected CRC-32 recurrence | [Model](png/specs/Crc.antt) · [Slicing proof](png/proofs/Slicing.antt) · [Implementation](png/src/crc.rt) |
 | Predictions follow the five formulas, including Paeth tie priority | [Model](png/specs/Predict.antt) · [Implementation](png/src/predict.rt) |
 | Both row functions satisfy the same byte reconstruction relation | [Contract](png/specs/Rows.antt) · [Loop invariants](png/proofs/Invariants.antt) · [Proofs](png/proofs/Lib.antt) |
 | The reconstruction relation determines a unique row | [Induction on the reconstructed prefix](png/specs/RoundTrip.antt) |
@@ -138,12 +138,18 @@ interoperability suite. Both commands honor `BAZEL` and otherwise look for
   position of a small valid image, malformed headers, invalid chunk
   ordering, wrong decompressed lengths and bad checksums.
 - [Proof regression checks](tests/check_proofs.py) change the CRC
-  polynomial, a Paeth tie and each direction of the filter arithmetic
+  polynomial, a CRC byte shift, a Paeth tie and each direction of the filter arithmetic
   in isolated temporary packages. Each change must fail its own proof.
 
 ## Benchmarks
 
+[Runtime experiments](bench/results/runtime.md) compare the original
+codec with verified CRC slicing and a two-threshold Paeth predictor.
+On 24 Kodak photos the new default encoded 1.53× and decoded 2.45×
+as fast in an interleaved level 6 benchmark with byte-identical output.
+The report separates single-image latency from multi-process throughput.
+
 The [standalone suite](bench/README.md) compares rattle-png with Rust
 `png`, libpng and libspng on identical RGB8 and RGBA8 inputs. See the
-[measurements and raw samples](bench/results/README.md) for compression
+[v0.1.0 measurements and raw samples](bench/results/README.md) for compression
 levels 1 and 6, including encode and decode time, peak RSS and PNG size.
