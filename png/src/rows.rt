@@ -1,0 +1,36 @@
+use crate::predict;
+ghost { use Rattle.png.specs.Rows as model };
+
+fn left(row: &[u8], i: usize, stride: usize) -> u8
+    requires { i < length row.now }
+    ensures { result ≡ model.left row.now i stride }
+{
+    if i < stride { 0 } else { row[i - stride] }
+}
+
+/// Supply a zero-filled previous row at the beginning of each image or pass.
+/// Stride is bytes per pixel, rounded up for packed samples.
+pub fn filter_row(f: u8, stride: usize, prev: &[u8], raw: &[u8], coded: &mut [u8])
+    requires { (f < 5) × (0 < stride) × (length prev.now ≡ length raw.now) × (length coded.old ≡ length raw.now) }
+    ensures { model.relates f stride prev.now raw.now coded.new (length raw.now) }
+{
+    let mut i = 0;
+    while i < raw.len() {
+        let p = predict(f, left(raw, i, stride), prev[i], left(prev, i, stride));
+        coded[i] = raw[i].wrapping_sub(p);
+        i += 1;
+    }
+}
+
+/// Reconstruct one scanline, with the same previous row as the encoder.
+pub fn unfilter_row(f: u8, stride: usize, prev: &[u8], coded: &[u8], raw: &mut [u8])
+    requires { (f < 5) × (0 < stride) × (length prev.now ≡ length coded.now) × (length raw.old ≡ length coded.now) }
+    ensures { model.relates f stride prev.now raw.new coded.now (length coded.now) }
+{
+    let mut i = 0;
+    while i < coded.len() {
+        let p = predict(f, left(raw, i, stride), prev[i], left(prev, i, stride));
+        raw[i] = coded[i].wrapping_add(p);
+        i += 1;
+    }
+}

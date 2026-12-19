@@ -2,3 +2,34 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.png.crate.needs use rows-filter_row-loop-i-preserved-goal, rows-unfilter_row-loop-i-preserved-goal, rows-left-returns-goal
+from RattleGenerated.Prelude use inl, inr, ℕ, ◌<◌, ◌≡◌, ◌⊎◌
+from native.List use get_elem?-eq-get_or, elements
+
+pub rows-left-returns {𝓁} : rows-left-returns-goal {𝓁}
+rows-left-returns known = elim known.if-i-stride.branch [
+  inl before ↦ grind
+  | inr after ↦ grind (get_elem?-eq-get_or known.args.row.now 0)
+]
+
+pub rows-filter_row-loop-i-preserved {𝓁} : rows-filter_row-loop-i-preserved-goal {𝓁}
+rows-filter_row-loop-i-preserved known =
+  (grind, λ j bound.
+    let i = known.loop-i.i in
+    let split : (j < i) ⊎ (j ≡ i) = omega known.i.is in
+    elim split [
+      inl earlier ↦ grind (elements, known.loop-i.invariant.1 j earlier)
+      | inr here ↦ grind (elements, get_elem?-eq-get_or known.args.raw.now 0,
+                          get_elem?-eq-get_or known.args.prev.now 0)
+    ])
+
+pub rows-unfilter_row-loop-i-preserved {𝓁} : rows-unfilter_row-loop-i-preserved-goal {𝓁}
+rows-unfilter_row-loop-i-preserved known =
+  (grind, λ j bound.
+    let i = known.loop-i.i in
+    let split : (j < i) ⊎ (j ≡ i) = omega known.i.is in
+    elim split [
+      inl earlier ↦ grind (elements, known.loop-i.invariant.1 j earlier)
+      | inr here ↦ grind (elements, get_elem?-eq-get_or known.args.coded.now 0,
+                          get_elem?-eq-get_or known.args.prev.now 0)
+    ])

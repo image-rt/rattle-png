@@ -17,3 +17,6 @@ pub use crc::crc32;
 
 mod predict;
 pub use predict::{paeth, predict};
+
+mod rows;
+pub use rows::{filter_row, unfilter_row};

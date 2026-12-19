@@ -4,9 +4,24 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.png.crate.given {𝓁} as given
 from Rattle.png.specs.Crc use step
 from RattleGenerated.Prelude use ◌≡◌, ◌-◌
+from Rattle.png.specs.Rows use relates
+from RattleGenerated.Prelude use length, ◌≤◌
 from std.List use foldl
 
 abbrev pub crc-crc32 : given.crc-crc32-given
 crc-crc32 = record {
   loop-byte = λ now. foldl step now.state now.byte-iterator ≡ foldl step (0xffffffff - now.args.seed) now.bytes.now;
+}
+
+
+abbrev pub rows-filter_row : given.rows-filter_row-given
+rows-filter_row = record {
+  loop-i = λ now. (now.i ≤ length now.raw.now) × relates now.f now.stride now.prev.now now.raw.now now.coded.old now.i;
+  loop-i-measure = λ now. length now.raw - now.i;
+}
+
+abbrev pub rows-unfilter_row : given.rows-unfilter_row-given
+rows-unfilter_row = record {
+  loop-i = λ now. (now.i ≤ length now.coded.now) × relates now.f now.stride now.prev.now now.raw.old now.coded.now now.i;
+  loop-i-measure = λ now. length now.coded - now.i;
 }

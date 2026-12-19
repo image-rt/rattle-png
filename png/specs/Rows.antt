@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use List, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≡◌, cond, ltb
+from native.List use get_or
+from Rattle.png.specs.Predict use predict
+
+abbrev pub left : List ℕ → ℕ → ℕ → ℕ
+left row i stride = cond (ltb i stride) 0 (get_or row (i - stride) 0)
+
+-- The same relation specifies both directions. The predictor always reads
+-- the reconstructed left byte, never the previous encoded residual.
+abbrev pub relates : ℕ → ℕ → List ℕ → List ℕ → List ℕ → ℕ → Type 0
+relates f stride prev raw coded n = (i : ℕ) → i < n →
+  get_or raw i 0 ≡ (get_or coded i 0 +
+      predict f (left raw i stride) (get_or prev i 0) (left prev i stride)) % 256
