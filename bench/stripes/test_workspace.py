@@ -1,4 +1,4 @@
-"""Exercise all worker storage combinations after --guarded, --workspace and --reserved builds."""
+"""Exercise all worker storage combinations including direct links and the smaller bit buffer."""
 from contextlib import redirect_stdout
 from io import StringIO
 from itertools import product
@@ -8,7 +8,7 @@ import random
 import tempfile
 import unittest
 
-from measure_team import RESERVED, WORKSPACE
+from measure_team import LEAN, RESERVED, WORKER_BINARIES, WORKSPACE
 from series import cpu_delta, invoke, run
 from team_report import summarize
 from test_lanes import retry_frame
@@ -37,13 +37,14 @@ class Accounting(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing CPU"):
                 summarize(rows)
 
-    def test_reserved_matches_guarded(self):
-        rows = [dict(r, cpu_ns=10) for r in fixtures(RESERVED)]
-        with redirect_stdout(StringIO()):
-            summarize(rows)
-            rows[-1]["bytes"] += 1
-            with self.assertRaisesRegex(ValueError, "changed output"):
+    def test_reserved_and_lean_keep_fixed_bytes(self):
+        for matrix in (RESERVED, LEAN):
+            rows = [dict(r, cpu_ns=10) for r in fixtures(matrix)]
+            with redirect_stdout(StringIO()):
                 summarize(rows)
+                rows[-1]["bytes"] += 1
+                with self.assertRaisesRegex(ValueError, "changed output"):
+                    summarize(rows)
 
     def test_memory_report_rejects_incomplete_and_changed_frames(self):
         reference = [dict(policy="fixed", image="one", group="photos",
@@ -83,9 +84,27 @@ class Workspace(unittest.TestCase):
             # both that path and the next frame with very different input.
             path.write_bytes(raw + bytes(len(raw)) + raw)
             expected = invoke("stripes-guarded", dims, 2, path, 3, 0, inplace=True)
-            for driver in ("stripes-workspace", "stripes-reserved"):
+            for driver in WORKER_BINARIES:
                 reused = invoke(driver, dims, 2, path, 3, 15, inplace=True)
                 self.assertEqual([r[0] for r in reused], [r[0] for r in expected])
+
+    def test_scalar_tails_after_link_wrap(self):
+        # Each filtered row is 4096 bytes. Also cross a part boundary
+        # with one short row and exercise a restart after a 16-bit wrap.
+        with tempfile.TemporaryDirectory() as tmp:
+            batch = Path(tmp) / "batch"
+            for w, h, workers in [(1365, 17, 1), (1365, 55, 3), (1364, 55, 3), (1366, 55, 3)]:
+                dims = w, h, 3
+                n = math.prod(dims)
+                rng = random.Random(97)
+                pattern = rng.randbytes(32767)
+                mixed = (pattern * (1 + n // len(pattern)))[:n]
+                batch.write_bytes(mixed + bytes(n) + rng.randbytes(n) + mixed)
+                expected = invoke("stripes-reserved", dims, workers, batch, 4, 15, inplace=True)
+                for driver in ("stripes-direct", "stripes-lean"):
+                    calls = invoke(driver, dims, workers, batch, 4, 15, inplace=True)
+                    for actual, prior in zip(calls, expected, strict=True):
+                        self.assertEqual(actual[0], prior[0])
 
     def test_restarting_all_buffers(self):
         rng = random.Random(837)
@@ -106,7 +125,7 @@ class Workspace(unittest.TestCase):
                     self.assertEqual(run.invoke("image-png", "decode", dims, 6, image)[0], raw)
                     expected.append(png)
                 batch.write_bytes(b"".join(frames + frames[:1]))
-                for driver, mask in product(("stripes-workspace", "stripes-reserved"), range(16)):
+                for driver, mask in product(WORKER_BINARIES, range(16)):
                     with self.subTest(driver=driver, dims=dims, workers=workers, mask=mask):
                         calls = invoke(driver, dims, workers, batch, len(frames) + 1,
                                        mask, inplace=True, cpu=True)

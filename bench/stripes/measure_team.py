@@ -54,6 +54,11 @@ RESERVED = {"reserved": WARM[:2] + [("inplace-guarded-fixed", 7)] + [
     (f"inplace-{variant}{mask}", 7)
     for variant in ("workspace", "reserved") for mask in (0, 15)
 ]}
+LEAN = {"lean": WARM[:2] + [
+    (f"inplace-{profile}15", 7) for profile in ("workspace", "reserved", "direct", "lean")
+]}
+CPU_STUDIES = {"workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN}
+WORKER_BINARIES = ("stripes-workspace", "stripes-reserved", "stripes-direct", "stripes-lean")
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
 MASKS = {"cpu0-15": range(16), "cpu0-7": range(8), "cpu8-15": range(8, 16),
@@ -65,12 +70,16 @@ FIELDS = ("mode", "driver", "threads", "round", "position", "image", "width", "h
 PHOTOS = {f"kodim{i:02}" for i in range(1, 25)}
 
 
+def mode_uses_cpu(variants):
+    return bool(variants) and variants.keys() <= CPU_STUDIES.keys()
+
+
 def binary(driver):
     return driver.replace("recycle-", "stripes-").replace("inplace-", "stripes-")
 
 
 def command(name):
-    for exe in ("stripes-workspace", "stripes-reserved"):
+    for exe in WORKER_BINARIES:
         if name.startswith(exe):
             return exe, (int(name.removeprefix(exe)),)
     if name.startswith("stripes-guarded-"):
@@ -128,7 +137,7 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
             # Prime every process with the same preceding image, distinct
             # from the first timed one. Never overlap two encodes.
             sequence = [names[-1], *names]
-            cpu = variants in (WORKSPACE, RESERVED)
+            cpu = mode_uses_cpu(variants)
             frames = sequence + [sequence[0]] if cpu else sequence
             batch = folder / "batch"
             with batch.open("wb") as f:
@@ -164,6 +173,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--lean", action="store_const", const=LEAN, dest="variants",
+                       help="compare full reuse with reservation, direct links and smaller buffers")
     study.add_argument("--reserved", action="store_const", const=RESERVED, dest="variants",
                        help="pair workspace builds with and without a reserved destination")
     study.add_argument("--workspace", action="store_const", const=WORKSPACE, dest="variants",
@@ -200,7 +211,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile(
             "w", dir=args.output.parent, newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(FIELDS + (("cpu_ns",) if args.variants in (WORKSPACE, RESERVED) else ()))
+        writer.writerow(FIELDS + (("cpu_ns",) if mode_uses_cpu(args.variants) else ()))
         try:
             measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD)
         finally:
