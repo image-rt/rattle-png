@@ -34,6 +34,9 @@ INPLACE = {"inplace": WARM[:2] + [
     (f"{policy}-{profile}", n) for n in (6, 7)
     for profile in ("residual", "residual20") for policy in ("recycle", "inplace")
 ]}
+HISTORY = {"history": WARM[:2] + [
+    (f"inplace-history{k}", n) for n in (6, 7) for k in (0, 4, 8, 16, 32)
+]}
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
 MASKS = {"cpu0-15": range(16), "cpu0-7": range(8), "cpu8-15": range(8, 16),
@@ -47,6 +50,12 @@ PHOTOS = {f"kodim{i:02}" for i in range(1, 25)}
 
 def binary(driver):
     return driver.replace("recycle-", "stripes-").replace("inplace-", "stripes-")
+
+
+def command(name):
+    if name.startswith("stripes-history"):
+        return "stripes-history", (int(name.removeprefix("stripes-history")) * 1024,)
+    return name, ()
 
 
 def prepare(folder, photos, variants):
@@ -68,7 +77,8 @@ def prepare(folder, photos, variants):
         rows = run.invoke("rattle-png", "filter", dims, 6, raw)[0]
         for driver, n in controls:
             arg = n if driver.startswith("stripes-") else 6
-            data = run.invoke(driver, "encode", dims, arg, raw)[0]
+            exe, extra = command(driver)
+            data = run.invoke(exe, "encode", dims, arg, raw, *extra)[0]
             if run.residuals(data, dims) != rows:
                 raise ValueError((name, driver, n, "different Paeth rows"))
             png = folder / "check.png"
@@ -106,7 +116,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
                     name_of_binary = binary(driver)
                     arg = n if name_of_binary.startswith("stripes-") else 6
                     if mode != "cold":
-                        calls = invoke(name_of_binary, dims, arg, batch, len(sequence),
+                        exe, extra = command(name_of_binary)
+                        calls = invoke(exe, dims, arg, batch, len(sequence), *extra,
                                        recycle=driver.startswith("recycle-"),
                                        inplace=driver.startswith("inplace-"))
                     else:
@@ -126,6 +137,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--history", action="store_const", const=HISTORY, dest="variants",
+                       help="measure several lengths of cross-stripe history")
     study.add_argument("--inplace", action="store_const", const=INPLACE, dest="variants",
                        help="compare in-place filtering and separate scratch at two token limits")
     study.add_argument("--budget", action="store_const", const=BUDGET, dest="variants",

@@ -3,7 +3,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from measure_team import AFFINITY, BALANCED, BUDGET, INPLACE, KEYS, MEMORY, PHOTOS, STANDARD
+from measure_team import AFFINITY, BALANCED, BUDGET, HISTORY, INPLACE, KEYS, MEMORY, PHOTOS, STANDARD, binary, command
 from team_report import pool, summarize
 
 
@@ -89,6 +89,19 @@ class Report(unittest.TestCase):
                 row["output_sha256"] = "different"
         with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "changed output"):
             summarize(rows)
+
+    def test_history_uses_distinct_window_lengths(self):
+        rows = list(fixtures(HISTORY))
+        for k in (0, 4, 8, 16, 32):
+            driver = f"inplace-history{k}"
+            self.assertEqual(command(binary(driver)), ("stripes-history", (k * 1024,)))
+            for r in rows:
+                if r["driver"] == driver:
+                    r["output_sha256"] = f"{k}-{r['image']}"
+        with redirect_stdout(StringIO()):
+            summarize(rows)
+            with self.assertRaises(ValueError):
+                summarize(r for r in rows if r["driver"] != "inplace-history0")
 
     def test_budget_pairs_specific_worker_counts(self):
         rows = list(fixtures(BUDGET))
