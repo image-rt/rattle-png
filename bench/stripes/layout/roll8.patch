@@ -1,0 +1,126 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -284,11 +284,11 @@
+ }
+
+ /// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
+-/// `costs` starts up to four places earlier. Strip tags from both suffixes
++/// `costs` starts up to eight places earlier. Strip tags from both suffixes
+ /// before adding the signed shortening adjustment or comparing costs.
+ #[inline(always)]
+ fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
+-    requires prices { (1 ≤ i) × (i ≤ 4) × (types.prices-PRICES ≤ length prices.now) }
++    requires prices { (1 ≤ i) × (i ≤ 8) × (types.prices-PRICES ≤ length prices.now) }
+     requires costs { 255 + i < length costs.old }
+ {
+     let step = costs[i];
+@@ -326,28 +326,48 @@
+         .fill(0);
+     let (mut i, mut rest) = (PART, 0);
+     'places: while i > 0 {
+-        'fours: while i > 4 {
+-            let (prices, costs) = table.split_at_mut(STEPS + i - 5);
++        'eights: while i > 8 {
++            let (prices, costs) = table.split_at_mut(STEPS + i - 9);
++            if covers(costs[8]) {
++                break;
++            }
++            rest = settle(window[HERE + i - 1], 8, rest, prices, costs);
++            if covers(costs[7]) {
++                i -= 1;
++                break;
++            }
++            rest = settle(window[HERE + i - 2], 7, rest, prices, costs);
++            if covers(costs[6]) {
++                i -= 2;
++                break;
++            }
++            rest = settle(window[HERE + i - 3], 6, rest, prices, costs);
++            if covers(costs[5]) {
++                i -= 3;
++                break;
++            }
++            rest = settle(window[HERE + i - 4], 5, rest, prices, costs);
+             if covers(costs[4]) {
+-                break;
+-            }
+-            rest = settle(window[HERE + i - 1], 4, rest, prices, costs);
++                i -= 4;
++                break;
++            }
++            rest = settle(window[HERE + i - 5], 4, rest, prices, costs);
+             if covers(costs[3]) {
+-                i -= 1;
+-                break;
+-            }
+-            rest = settle(window[HERE + i - 2], 3, rest, prices, costs);
++                i -= 5;
++                break;
++            }
++            rest = settle(window[HERE + i - 6], 3, rest, prices, costs);
+             if covers(costs[2]) {
+-                i -= 2;
+-                break;
+-            }
+-            rest = settle(window[HERE + i - 3], 2, rest, prices, costs);
++                i -= 6;
++                break;
++            }
++            rest = settle(window[HERE + i - 7], 2, rest, prices, costs);
+             if covers(costs[1]) {
+-                i -= 3;
+-                break;
+-            }
+-            rest = settle(window[HERE + i - 4], 1, rest, prices, costs);
+-            i -= 4;
++                i -= 7;
++                break;
++            }
++            rest = settle(window[HERE + i - 8], 1, rest, prices, costs);
++            i -= 8;
+         }
+         i -= 1;
+         let step = table[STEPS + i];
+--- a/deflate/proofs/Invariants.antt
++++ b/deflate/proofs/Invariants.antt
+@@ -243,8 +243,8 @@
+ wide_plan-add_up = record {
+   places = λ now. now.i ≤ PART;
+   places-measure = λ now. now.i;
+-  fours = λ now. (0 < now.i) × (now.i ≤ now.i-initial);
+-  fours-measure = λ now. now.i;
++  eights = λ now. (0 < now.i) × (now.i ≤ now.i-initial);
++  eights-measure = λ now. now.i;
+ }
+
+ abbrev pub wide_plan-impl-WidePlan-lay_out : given.wide_plan-impl-WidePlan-lay_out-given
+--- a/deflate/proofs/Plans.antt
++++ b/deflate/proofs/Plans.antt
+@@ -14,13 +14,6 @@
+     needs.planned-search-hurry-at-requires-clause-steps-goal
+ planned-search-hurry-at-requires-clause-steps known = grind ops
+
+-pub wide_plan-add_up-settle-rest-4-requires-clause-prices :
+-    needs.wide_plan-add_up-settle-rest-4-requires-clause-prices-goal
+-wide_plan-add_up-settle-rest-4-requires-clause-prices known = grind ops
+-
+-pub wide_plan-add_up-in_bounds-costs-4 : needs.wide_plan-add_up-in_bounds-costs-4-goal
+-wide_plan-add_up-in_bounds-costs-4 known = grind ops
+-
+ pub planned-search-plan_both-requires-clause-window :
+     needs.planned-search-plan_both-requires-clause-window-goal
+ planned-search-plan_both-requires-clause-window known = grind ops
+@@ -28,12 +21,5 @@
+ pub wide_plan-add_up-cast-ahead-2 : needs.wide_plan-add_up-cast-ahead-2-goal
+ wide_plan-add_up-cast-ahead-2 known = grind ops
+
+-pub wide_plan-add_up-settle-rest-3-requires-clause-prices :
+-    needs.wide_plan-add_up-settle-rest-3-requires-clause-prices-goal
+-wide_plan-add_up-settle-rest-3-requires-clause-prices known = grind ops
+-
+-pub wide_plan-add_up-in_bounds-costs-3 : needs.wide_plan-add_up-in_bounds-costs-3-goal
+-wide_plan-add_up-in_bounds-costs-3 known = grind ops
+-
+ pub wide_plan-add_up-cast-ahead : needs.wide_plan-add_up-cast-ahead-goal
+ wide_plan-add_up-cast-ahead known = grind ops

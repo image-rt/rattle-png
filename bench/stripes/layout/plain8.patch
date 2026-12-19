@@ -1,0 +1,54 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -284,11 +284,11 @@
+ }
+
+ /// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
+-/// `costs` starts up to four places earlier. Strip tags from both suffixes
++/// `costs` starts up to eight places earlier. Strip tags from both suffixes
+ /// before adding the signed shortening adjustment or comparing costs.
+ #[inline(always)]
+ fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
+-    requires prices { (1 ≤ i) × (i ≤ 4) × (types.prices-PRICES ≤ length prices.now) }
++    requires prices { (1 ≤ i) × (i ≤ 8) × (types.prices-PRICES ≤ length prices.now) }
+     requires costs { 255 + i < length costs.old }
+ {
+     let step = costs[i];
+@@ -338,14 +338,18 @@
+     // With no cover markers, every group can be settled in order.
+     // PART is divisible by the group width, including the final group.
+     if plain {
+-        let (mut groups, mut rest) = (PART / 4, 0);
++        let (mut groups, mut rest) = (PART / 8, 0);
+         'plain: while groups > 0 {
+-            let end = groups * 4;
+-            let (prices, costs) = table.split_at_mut(STEPS + end - 5);
+-            rest = settle(window[HERE + end - 1], 4, rest, prices, costs);
+-            rest = settle(window[HERE + end - 2], 3, rest, prices, costs);
+-            rest = settle(window[HERE + end - 3], 2, rest, prices, costs);
+-            rest = settle(window[HERE + end - 4], 1, rest, prices, costs);
++            let end = groups * 8;
++            let (prices, costs) = table.split_at_mut(STEPS + end - 9);
++            rest = settle(window[HERE + end - 1], 8, rest, prices, costs);
++            rest = settle(window[HERE + end - 2], 7, rest, prices, costs);
++            rest = settle(window[HERE + end - 3], 6, rest, prices, costs);
++            rest = settle(window[HERE + end - 4], 5, rest, prices, costs);
++            rest = settle(window[HERE + end - 5], 4, rest, prices, costs);
++            rest = settle(window[HERE + end - 6], 3, rest, prices, costs);
++            rest = settle(window[HERE + end - 7], 2, rest, prices, costs);
++            rest = settle(window[HERE + end - 8], 1, rest, prices, costs);
+             groups -= 1;
+         }
+         return;
+--- a/deflate/proofs/Invariants.antt
++++ b/deflate/proofs/Invariants.antt
+@@ -241,7 +241,7 @@
+
+ abbrev pub wide_plan-add_up : given.wide_plan-add_up-given
+ wide_plan-add_up = record {
+-  plain = λ now. now.groups ≤ PART / 4;
++  plain = λ now. now.groups ≤ PART / 8;
+   plain-measure = λ now. now.groups;
+   places = λ now. now.i ≤ PART;
+   places-measure = λ now. now.i;

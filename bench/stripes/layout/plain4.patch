@@ -1,0 +1,131 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -313,9 +313,20 @@
+     step.cast_signed() < 0
+ }
+
++/// A long match fits the ordinary masked updates exactly when
++/// its backward reach and forward length both fit their limits.
++#[inline(always)]
++fn ordinary(behind: usize, ahead: usize) -> bool
++    ensures back { result ≡ true → behind < 16 }
++    ensures front { result ≡ true → ahead < 240 }
++    ensures both { behind < 16 → ahead < 240 → result ≡ true }
++{
++    behind < 16 && ahead < 240
++}
++
+ /// Settles each place from the end. The inner loop is unrolled by hand.
+ #[inline(never)]
+-fn add_up(window: &[u8], table: &mut [u64])
++fn add_up(window: &[u8], table: &mut [u64], plain: bool)
+     requires { (types.planned-WINDOW ≤ length window.now) × (types.planned-TABLE ≤ length table.old) }
+ {
+     table
+@@ -324,6 +335,21 @@
+         .split_at_mut(LONGEST + 1)
+         .0
+         .fill(0);
++    // With no cover markers, every group can be settled in order.
++    // PART is divisible by the group width, including the final group.
++    if plain {
++        let (mut groups, mut rest) = (PART / 4, 0);
++        'plain: while groups > 0 {
++            let end = groups * 4;
++            let (prices, costs) = table.split_at_mut(STEPS + end - 5);
++            rest = settle(window[HERE + end - 1], 4, rest, prices, costs);
++            rest = settle(window[HERE + end - 2], 3, rest, prices, costs);
++            rest = settle(window[HERE + end - 3], 2, rest, prices, costs);
++            rest = settle(window[HERE + end - 4], 1, rest, prices, costs);
++            groups -= 1;
++        }
++        return;
++    }
+     let (mut i, mut rest) = (PART, 0);
+     'places: while i > 0 {
+         'fours: while i > 4 {
+@@ -406,6 +432,7 @@
+
+     /// Measures each long match in full, and gives it to the places that it reaches back to.
+     /// Meanwhile it links further places of `data`.
++    /// Return false if any step needs special cover handling.
+     #[inline(never)]
+     fn lengthen(
+         &self,
+@@ -415,9 +442,10 @@
+         depth: usize,
+         links: &mut Links,
+         table: &mut [u64],
+-    )
++    ) -> bool
+         requires { (types.planned-WINDOW ≤ length window.now) × (types.planned-TABLE ≤ length table.old) }
+     {
++        let mut plain = true;
+         let (mut are_long, mut i) = ([0u8; 7 + PART / 8], 0);
+         'bits: while i < PART / 32 {
+             let backs = u16x32::from_slice(self.offsets.split_at(32 * i).1.split_at(32).0);
+@@ -452,7 +480,8 @@
+                 (best, ahead, behind) = longest(window, from, i, back, depth, links);
+                 price = priced(tag(best as u32), table);
+                 // Other steps have 8 bits for a length.
+-                if behind >= 16 || ahead >= 240 {
++                if !ordinary(behind, ahead) {
++                    plain = false;
+                     table[STEPS + i] = COVERS | (behind as u64) << 48 | price | ahead as u64;
+                     to = i - behind;
+                     continue;
+@@ -465,6 +494,7 @@
+             reach_back(i, 15, ahead, behind, price, table);
+             to = i - behind;
+         }
++        plain
+     }
+
+     /// Plans the part that `lay_out` was given.
+@@ -512,7 +542,7 @@
+             chunk_at_mut(table, STEPS),
+             &mut self.offsets,
+         );
+-        self.lengthen(window, data, from, depth, links, table);
+-        add_up(window, table);
+-    }
+-}
++        let plain = self.lengthen(window, data, from, depth, links, table);
++        add_up(window, table, plain);
++    }
++}
+--- a/deflate/proofs/Invariants.antt
++++ b/deflate/proofs/Invariants.antt
+@@ -241,6 +241,8 @@
+
+ abbrev pub wide_plan-add_up : given.wide_plan-add_up-given
+ wide_plan-add_up = record {
++  plain = λ now. now.groups ≤ PART / 4;
++  plain-measure = λ now. now.groups;
+   places = λ now. now.i ≤ PART;
+   places-measure = λ now. now.i;
+   fours = λ now. (0 < now.i) × (now.i ≤ now.i-initial);
+--- a/deflate/proofs/Plans.antt
++++ b/deflate/proofs/Plans.antt
+@@ -14,10 +14,6 @@
+     needs.planned-search-hurry-at-requires-clause-steps-goal
+ planned-search-hurry-at-requires-clause-steps known = grind ops
+
+-pub wide_plan-add_up-settle-rest-4-requires-clause-prices :
+-    needs.wide_plan-add_up-settle-rest-4-requires-clause-prices-goal
+-wide_plan-add_up-settle-rest-4-requires-clause-prices known = grind ops
+-
+ pub wide_plan-add_up-in_bounds-costs-4 : needs.wide_plan-add_up-in_bounds-costs-4-goal
+ wide_plan-add_up-in_bounds-costs-4 known = grind ops
+
+@@ -28,9 +24,5 @@
+ pub wide_plan-add_up-cast-ahead-2 : needs.wide_plan-add_up-cast-ahead-2-goal
+ wide_plan-add_up-cast-ahead-2 known = grind ops
+
+-pub wide_plan-add_up-settle-rest-3-requires-clause-prices :
+-    needs.wide_plan-add_up-settle-rest-3-requires-clause-prices-goal
+-wide_plan-add_up-settle-rest-3-requires-clause-prices known = grind ops
+-
+ pub wide_plan-add_up-in_bounds-costs-3 : needs.wide_plan-add_up-in_bounds-costs-3-goal
+ wide_plan-add_up-in_bounds-costs-3 known = grind ops

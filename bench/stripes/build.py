@@ -131,7 +131,16 @@ def check_writes(folder, bazel, flags):
 
 def check_loop_bound(folder, bazel, flags, mode, *, deferred=False):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode == "flags16":
+    if mode in ("plain-back", "plain-front"):
+        path = folder / "deflate/src/wide_plan.rt"
+        function = "wide_plan-ordinary"
+        if mode == "plain-back":
+            marker, replacement = "behind < 16 &&", "behind <= 16 &&"
+            message = "Rejected an ordinary step reaching sixteen bytes back"
+        else:
+            marker, replacement = "&& ahead < 240", "&& ahead <= 240"
+            message = "Rejected an ordinary step reaching 240 bytes forward"
+    elif mode == "flags16":
         path = folder / "deflate/src/wide_plan.rt"
         marker, replacement = "7 + 2 * group", "6 + 2 * group"
         function = "wide_plan-flag_offset"
@@ -414,6 +423,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--settle", choices=("roll8", "plain4", "plain8"),
+                      help="vary the reverse loop width and cover checks on Single Write")
     mode.add_argument("--reach", choices=("flags16", "reach4", "flags16-reach4"),
                       help="vary long-match flags and masked stores on Single Write")
     mode.add_argument("--writes", choices=("delay", "group", "groupcache", "singlewrite"),
@@ -464,7 +475,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        if args.reach:
+        if args.settle or args.reach:
             args.writes = "singlewrite"
         if args.writes:
             args.tokens = "late-both"
@@ -614,6 +625,12 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "cost" / f"{patch}.patch"], check=True)
             binary = "stripes-" + args.writes
+        if args.settle:
+            patches = ("plain4", "plain8") if args.settle == "plain8" else (args.settle,)
+            for patch in patches:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "layout" / f"{patch}.patch"], check=True)
+            binary = "stripes-" + args.settle
         if args.reach:
             for patch in args.reach.split("-"):
                 subprocess.run(["git", "apply", "--directory", folder,
@@ -662,6 +679,9 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.settle in ("plain4", "plain8"):
+                for change in ("plain-back", "plain-front"):
+                    check_loop_bound(folder, bazel, flags, change)
             if args.reach:
                 for change in args.reach.split("-"):
                     check_loop_bound(folder, bazel, flags, change)
