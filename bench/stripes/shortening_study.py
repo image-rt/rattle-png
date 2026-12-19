@@ -11,7 +11,7 @@ import tempfile
 
 from history_study import images
 from key_study import parts
-from measure_team import COMBINED_DRIVERS, EMISSION_DRIVERS, command
+from measure_team import CARRY_DRIVERS, COMBINED_DRIVERS, EMISSION_DRIVERS, command
 from series import invoke, run
 from shift_study import repeated
 from team_report import pool, read, summarize
@@ -192,6 +192,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--recovery", action="store_true")
+    mode.add_argument("--carry", action="store_true", help="compare suffix prices with Lead Fast")
     mode.add_argument("--combined", action="store_true", help="replay Shift 8 with paired planner builds")
     mode.add_argument("--emission", action="store_true", help="replay archived Shift 8 inputs and digests")
     parser.add_argument("--report")
@@ -199,7 +200,7 @@ def main():
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
-    if (args.emission or args.combined) and args.report:
+    if (args.emission or args.combined or args.carry) and args.report:
         parser.error("replay requires the source images and uses the archived reference")
     if args.report:
         rows = list(read(args.report))
@@ -212,8 +213,10 @@ def main():
     if not all((args.photos, args.extra, args.unseen)):
         parser.error("supply all image directories")
     inputs = images(args.photos, args.extra, args.unseen)
-    if args.emission or args.combined:
+    if args.emission or args.combined or args.carry:
         drivers = COMBINED_DRIVERS if args.combined else EMISSION_DRIVERS
+        if args.carry:
+            drivers = CARRY_DRIVERS
         reference = Path(__file__).resolve().parents[1] / "results/recovery-choices.csv.gz"
         with tempfile.TemporaryDirectory() as tmp:
             print(check_emission(Path(tmp), inputs, read(str(reference)), drivers), "identical Shift 8 PNGs per build")

@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 from measure_team import (
-    COMBINED, COMBINED_DRIVERS, COST, COST_BINARIES, DISPATCH, EMISSION, EMISSION_DRIVERS,
+    CARRY, CARRY_DRIVERS, COMBINED, COMBINED_DRIVERS, COST, COST_BINARIES, DISPATCH, EMISSION, EMISSION_DRIVERS,
     LAYOUT, LAYOUT_BINARIES, PHOTOS, POOLS, PROBES, PROBE_BINARIES,
     RECOVERY, RECOVERY_DRIVERS, SHIFT_GROUPS, SHIFTS, SHORTEN_DRIVERS, SHORTENING,
     SUFFIX, SUFFIX_BINARIES, command, order, run,
@@ -145,6 +145,7 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--carry", action="store_true", help="compare suffix prices with Lead Fast")
     study.add_argument("--combined", action="store_true", help="compare planners and token loops")
     study.add_argument("--emission", action="store_true", help="compare leading literals in token loops")
     study.add_argument("--recovery", action="store_true", help="compare four-position cover checks")
@@ -164,6 +165,8 @@ def main():
     drivers = LAYOUT_DRIVERS if args.layout else SUFFIX_DRIVERS if args.suffix else DRIVERS
     if args.combined:
         drivers = COMBINED_DRIVERS
+    if args.carry:
+        drivers = CARRY_DRIVERS
     if args.emission:
         drivers = EMISSION_DRIVERS
     if args.recovery:
@@ -193,6 +196,8 @@ def main():
             matrix = DISPATCH
         if args.combined:
             matrix = COMBINED
+        if args.carry:
+            matrix = CARRY
         if args.emission:
             matrix = EMISSION
         if args.recovery:

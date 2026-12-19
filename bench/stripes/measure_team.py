@@ -120,10 +120,14 @@ COMBINED_DRIVERS = ("stripes-pool4", "stripes-lead-fast", "stripes-shift4", "str
 COMBINED = {"combined": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in COMBINED_DRIVERS
 ]}
-SHIFT_IDENTICAL = frozenset((*EMISSION_DRIVERS, *COMBINED_DRIVERS))
-SHIFT_GROUPS = (SHORTEN_DRIVERS, RECOVERY_DRIVERS, EMISSION_DRIVERS, COMBINED_DRIVERS)
+CARRY_DRIVERS = ("stripes-lead-fast", "stripes-splitmin", "stripes-splitcmp", "stripes-carry32")
+CARRY = {"carry": WARM[:2] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in CARRY_DRIVERS
+]}
+SHIFT_IDENTICAL = frozenset((*EMISSION_DRIVERS, *COMBINED_DRIVERS, *CARRY_DRIVERS))
+SHIFT_GROUPS = (SHORTEN_DRIVERS, RECOVERY_DRIVERS, EMISSION_DRIVERS, COMBINED_DRIVERS, CARRY_DRIVERS)
 SHIFT_BUILDS = frozenset(name for group in SHIFT_GROUPS for name in group)
-CPU_STUDIES = {"combined": COMBINED, "emission": EMISSION, "recovery": RECOVERY, "shortening": SHORTENING,
+CPU_STUDIES = {"carry": CARRY, "combined": COMBINED, "emission": EMISSION, "recovery": RECOVERY, "shortening": SHORTENING,
                "pools": POOLS, "dispatch": DISPATCH,
                "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
                "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
@@ -276,6 +280,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--carry", action="store_const", const=CARRY, dest="variants",
+                       help="compare suffix prices with Lead Fast")
     study.add_argument("--combined", action="store_const", const=COMBINED, dest="variants",
                        help="pair each reverse planner with and without leading literals")
     study.add_argument("--emission", action="store_const", const=EMISSION, dest="variants",
@@ -343,7 +349,7 @@ def main():
     allowed = os.sched_getaffinity(0)
     if args.waits and not mode_uses_cpu(args.variants):
         parser.error("--waits requires a study with CPU timing")
-    if args.variants in (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED) and allowed != set(range(16)):
+    if args.variants in (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY) and allowed != set(range(16)):
         parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
     if args.variants is AFFINITY and not set(range(32)) <= allowed:
         parser.error("the affinity study requires CPUs 0 through 31")
