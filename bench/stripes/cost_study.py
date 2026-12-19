@@ -20,6 +20,7 @@ from team_report import pool, read, summarize
 DRIVERS = ("stripes-handoff", *COST_BINARIES)
 SUFFIX_DRIVERS = ("stripes-handoff", *SUFFIX_BINARIES)
 LAYOUT_DRIVERS = ("stripes-handoff", *LAYOUT_BINARIES)
+STABLE_DRIVERS = ("stripes-alternating", "stripes-stable")
 CACHE = ("L1-dcache-loads", "L1-dcache-load-misses", "dTLB-load-misses", "cache-misses")
 EVENTS = ("cycles", "instructions", "branches", "branch-misses")
 DIMS = (768, 512, 3)
@@ -53,10 +54,11 @@ def measure(folder, photos, rounds, drivers=DRIVERS, events=EVENTS):
     group_spec = "{" + ",".join(k + ":u" for k in events) + "}"
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "driver", "frames", *events])
+    workers = 8 if drivers == STABLE_DRIVERS else 7
     for i in range(rounds):
         for driver in order(drivers, i):
             cmd = ["perf", "stat", "-x", ",", "-o", stats, "-e", group_spec, "--", run.BUILD / driver,
-                   "inplace", *map(str, DIMS), "7", str(math.prod(DIMS)), path, "1", str(FRAMES)]
+                   "inplace", *map(str, DIMS), str(workers), str(math.prod(DIMS)), path, "1", str(FRAMES)]
             result = subprocess.run(cmd, input=b"12" * FRAMES, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.PIPE, env=dict(os.environ, LC_ALL="C"))
             markers = result.stderr.splitlines()
@@ -124,6 +126,7 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--tuning", action="store_true", help="compare eight-worker stripe keys")
     study.add_argument("--layout", action="store_true", help="compare planner storage layouts")
     parser.add_argument("--cache", action="store_true", help="count cache events in a separate pass")
     study.add_argument("--suffix", action="store_true", help="use the paired suffix study drivers")
@@ -132,6 +135,10 @@ def main():
     if args.rounds < 1:
         parser.error("need positive rounds")
     drivers = LAYOUT_DRIVERS if args.layout else SUFFIX_DRIVERS if args.suffix else DRIVERS
+    if args.tuning:
+        if args.windows:
+            parser.error("use team_report.py for the multi-worker tuning study")
+        drivers = STABLE_DRIVERS
     events = CACHE if args.cache else EVENTS
     if args.windows:
         if args.cache:
