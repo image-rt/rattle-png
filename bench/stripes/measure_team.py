@@ -64,11 +64,19 @@ PLACEMENT = {"placement": WARM[:2] + [("inplace-lean15", 7)] + PLACED}
 HANDOFF = {"handoff": [v for v in PLACEMENT["placement"]
                        if v not in PLACED or v[0].endswith("-free")]}
 COST_BINARIES = ("stripes-literal", "stripes-batch", "stripes-quads")
-COST = {"cost": WARM[:2] + [("inplace-handoff-free", 7)] + [
-    (name.replace("stripes-", "inplace-"), 7) for name in COST_BINARIES
-]}
+SUFFIX_BINARIES = ("stripes-quads", "stripes-ordered", "stripes-dual", "stripes-pair", "stripes-guards")
+
+
+def loop_study(names):
+    return WARM[:2] + [("inplace-handoff-free", 7)] + [
+        (name.replace("stripes-", "inplace-"), 7) for name in names
+    ]
+
+
+COST = {"cost": loop_study(COST_BINARIES)}
+SUFFIX = {"suffix": loop_study(SUFFIX_BINARIES)}
 CPU_STUDIES = {"workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
-               "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST}
+               "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX}
 WORKER_BINARIES = ("stripes-workspace", "stripes-reserved", "stripes-direct", "stripes-lean")
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
@@ -101,7 +109,7 @@ def placement(driver, trial):
 
 
 def command(name):
-    if name in COST_BINARIES:
+    if name in COST_BINARIES or name in SUFFIX_BINARIES:
         return name, (PROTOCOLS["handoff"],)
     for protocol, code in PROTOCOLS.items():
         if name.startswith(f"stripes-{protocol}-"):
@@ -201,6 +209,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--suffix", action="store_const", const=SUFFIX, dest="variants",
+                       help="compare suffix recurrences and vectorized cover flags")
     study.add_argument("--cost", action="store_const", const=COST, dest="variants",
                        help="compare DEFLATE loop changes using alternating result slots")
     study.add_argument("--handoff", action="store_const", const=HANDOFF, dest="variants",

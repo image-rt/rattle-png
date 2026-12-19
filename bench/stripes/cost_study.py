@@ -12,10 +12,11 @@ import subprocess
 import sys
 import tempfile
 
-from measure_team import COST, COST_BINARIES, PHOTOS, order, run
+from measure_team import COST, COST_BINARIES, SUFFIX, SUFFIX_BINARIES, PHOTOS, order, run
 from team_report import pool, read, summarize
 
 DRIVERS = ("stripes-handoff", *COST_BINARIES)
+SUFFIX_DRIVERS = ("stripes-handoff", *SUFFIX_BINARIES)
 EVENTS = ("cycles", "instructions", "branches", "branch-misses")
 DIMS = (768, 512, 3)
 FRAMES = 18 * 6
@@ -35,7 +36,7 @@ def counters(lines):
     return [values[k] for k in EVENTS]
 
 
-def measure(folder, photos, rounds):
+def measure(folder, photos, rounds, drivers=DRIVERS):
     path, stats = folder / "raw", folder / "stats"
     frames = [(name, raw) for group, name, dims, raw in run.cases(False, photos)
               if group == "photos" and dims == DIMS]
@@ -49,7 +50,7 @@ def measure(folder, photos, rounds):
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "driver", "frames", *EVENTS])
     for i in range(rounds):
-        for driver in order(DRIVERS, i):
+        for driver in order(drivers, i):
             cmd = ["perf", "stat", "-x", ",", "-o", stats, "-e", events, "--", run.BUILD / driver,
                    "inplace", *map(str, DIMS), "7", str(math.prod(DIMS)), path, "1", str(FRAMES)]
             result = subprocess.run(cmd, input=b"12" * FRAMES, stdout=subprocess.DEVNULL,
@@ -61,7 +62,7 @@ def measure(folder, photos, rounds):
             sys.stdout.flush()
 
 
-def report(rows):
+def report(rows, drivers=DRIVERS):
     samples = {}
     for row in rows:
         key = int(row["round"]), row["driver"]
@@ -69,24 +70,25 @@ def report(rows):
         if key in samples or int(row["frames"]) != FRAMES or min(values) <= 0:
             raise ValueError("invalid counter sample")
         samples[key] = values
-    rounds = len(samples) // len(DRIVERS)
-    if not rounds or set(samples) != {(i+1, d) for i in range(rounds) for d in DRIVERS}:
+    rounds = len(samples) // len(drivers)
+    if not rounds or set(samples) != {(i+1, d) for i in range(rounds) for d in drivers}:
         raise ValueError("incomplete counter trials")
     print("Median events per frame over", rounds, "rounds")
     print("driver", *EVENTS)
-    for driver in DRIVERS:
+    for driver in drivers:
         columns = zip(*(samples[i+1, driver] for i in range(rounds)), strict=True)
         print(driver, *(round(median(col) / FRAMES) for col in columns))
 
 
-def windows(sweeps):
+def windows(sweeps, study=COST):
     """Compare each complete forward and reverse rotation against handoff."""
-    drivers = [name for name, _ in COST["cost"]]
+    mode, = study
+    drivers = [name for name, _ in study[mode]]
     width = 2 * len(drivers)
     samples = defaultdict(lambda: defaultdict(list))
     for sweep in sweeps:
-        if not sweep or any(r["mode"] != "cost" for r in sweep):
-            raise ValueError("expected cost measurements")
+        if not sweep or any(r["mode"] != mode for r in sweep):
+            raise ValueError(f"expected {mode} measurements")
         if max(int(r["round"]) for r in sweep) % width:
             raise ValueError("expected complete rotations")
     rows = list(pool(sweeps))
@@ -117,16 +119,18 @@ def main():
     mode.add_argument("--photos", type=Path)
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
+    parser.add_argument("--suffix", action="store_true", help="use the paired suffix study drivers")
     parser.add_argument("--rounds", type=int, default=8)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("need positive rounds")
+    drivers = SUFFIX_DRIVERS if args.suffix else DRIVERS
     if args.windows:
-        return windows([list(read(path)) for path in args.windows])
+        return windows([list(read(path)) for path in args.windows], SUFFIX if args.suffix else COST)
     if args.report:
-        return report(read(args.report))
+        return report(read(args.report), drivers)
     with tempfile.TemporaryDirectory() as tmp:
-        measure(Path(tmp), args.photos, args.rounds)
+        measure(Path(tmp), args.photos, args.rounds, drivers)
 
 
 if __name__ == "__main__":
