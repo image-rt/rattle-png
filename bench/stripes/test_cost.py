@@ -7,7 +7,7 @@ import random
 import tempfile
 import unittest
 
-from cost_study import DRIVERS, EVENTS, FRAMES, counters, report, windows
+from cost_study import DRIVERS, EVENTS, FRAMES, MEMORY_OPS, counters, report, windows
 from measure_team import COST, COST_BINARIES, binary, command
 from series import invoke, run
 from team_report import summarize
@@ -23,6 +23,21 @@ class Counters(unittest.TestCase):
                         [lines[0].replace(":u", ""), *lines[1:]]):
             with self.assertRaises(ValueError):
                 counters(invalid)
+
+    def test_memory_dispatch_events(self):
+        values = (17, 7, 3, 27)
+        lines = [f"{n},,{event}:u,123,100.00,," for event, n in zip(MEMORY_OPS, values, strict=True)]
+        self.assertEqual(counters(lines[::-1], MEMORY_OPS), list(values))
+        with self.assertRaises(ValueError):
+            counters(lines, EVENTS)
+        rows = [dict(driver=d, round=1, frames=FRAMES,
+                     **{key: n*FRAMES for key, n in zip(MEMORY_OPS, values, strict=True)}) for d in DRIVERS]
+        out = StringIO()
+        with redirect_stdout(out):
+            report(rows, DRIVERS, MEMORY_OPS)
+            self.assertEqual(out.getvalue().count("17 7 3 27"), len(DRIVERS))
+            with self.assertRaises(ValueError):
+                report(rows[:-1], DRIVERS, MEMORY_OPS)
 
     def test_rotations_use_handoff_and_exclude_priming(self):
         rows = [dict(r, round=i, cpu_ns=1500,

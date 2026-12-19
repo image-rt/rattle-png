@@ -25,6 +25,9 @@ SUFFIX_DRIVERS = ("stripes-handoff", *SUFFIX_BINARIES)
 LAYOUT_DRIVERS = ("stripes-handoff", *LAYOUT_BINARIES)
 STABLE_DRIVERS = ("stripes-alternating", "stripes-stable")
 CACHE = ("L1-dcache-loads", "L1-dcache-load-misses", "dTLB-load-misses", "cache-misses")
+# Zen 5 dispatch events, including read-modify-write operations.
+MEMORY_OPS = ("ls_dispatch.ld_dispatch", "ls_dispatch.store_dispatch",
+              "ls_dispatch.ld_st_dispatch", "ls_dispatch.all")
 EVENTS = ("cycles", "instructions", "branches", "branch-misses")
 DIMS = (768, 512, 3)
 FRAMES = 18 * 6
@@ -166,7 +169,9 @@ def main():
     study.add_argument("--probes", action="store_true", help="compare eight-worker match probes")
     study.add_argument("--tuning", action="store_true", help="compare eight-worker stripe keys")
     study.add_argument("--layout", action="store_true", help="compare planner storage layouts")
-    parser.add_argument("--cache", action="store_true", help="count cache events in a separate pass")
+    metrics = parser.add_mutually_exclusive_group()
+    metrics.add_argument("--cache", action="store_true", help="count cache events in a separate pass")
+    metrics.add_argument("--memory-ops", action="store_true", help="count Zen 5 load/store dispatch events")
     study.add_argument("--suffix", action="store_true", help="use the paired suffix study drivers")
     parser.add_argument("--rounds", type=int, default=8)
     args = parser.parse_args()
@@ -199,9 +204,9 @@ def main():
         if args.windows:
             parser.error("use team_report.py for the multi-worker tuning study")
         drivers = STABLE_DRIVERS
-    events = CACHE if args.cache else EVENTS
+    events = MEMORY_OPS if args.memory_ops else CACHE if args.cache else EVENTS
     if args.windows:
-        if args.cache:
+        if args.cache or args.memory_ops:
             parser.error("--windows takes timing data")
         matrix = LAYOUT if args.layout else SUFFIX if args.suffix else COST
         if args.probes or args.shifts:
