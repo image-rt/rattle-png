@@ -1,0 +1,19 @@
+// Appended only to the isolated stripe encoder's DEFLATE crate.
+// Sample signed Paeth residual magnitudes after the first filter byte.
+// Large residuals favor short keys even when the generic cost model
+// would switch to a five-byte prefix.
+fn residual_key(data: &[u8]) -> u32
+    ensures { (3 ≤ result) × (result ≤ 5) × (result ≡ 4 → ⊥) }
+{
+    if data.len() <= 1 {
+        return 5;
+    }
+    let mut sum = 0usize;
+    for chunk in data[1..].chunks(64) {
+        assert!(!chunk.is_empty());
+        let byte = chunk[0] as usize;
+        sum = sum.saturating_add(byte.min(256 - byte));
+    }
+    let samples = 1 + (data.len() - 2) / 64;
+    if sum >= samples * 8 { 3 } else { 5 }
+}

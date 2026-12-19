@@ -56,6 +56,20 @@ def expand_search(folder):
         path.write_text(source.replace(marker, replacement))
 
 
+def select_keys(folder, sampled):
+    """Keep the balanced storage budget and change only level 6 match keys."""
+    path = folder / "deflate/src/lib.rt"
+    source = path.read_text()
+    marker = "6 => Effort {\n            keys: (3, 5),"
+    if source.count(marker) != 1:
+        raise ValueError("expected the level 6 key pair")
+    key = "residual_key(data)" if sampled else "3"
+    source = source.replace(marker, marker.replace("3, 5", f"3, {key}"))
+    if sampled:
+        source += "\n" + (HERE / "residual.rt").read_text()
+    path.write_text(source)
+
+
 def check_final_flag(folder, bazel):
     """The open-prefix proof must reject a final stored block."""
     path = folder / "blocks/src/lib.rt"
@@ -132,6 +146,10 @@ def main():
                       help="build the smaller AVX-512 planner and token buffers")
     mode.add_argument("--balanced", action="store_true",
                       help="use a 24K token queue and 16-bit hashes in the compact planner")
+    mode.add_argument("--short", action="store_true",
+                      help="use three-byte keys throughout level 6 search")
+    mode.add_argument("--residual", action="store_true",
+                      help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--adaptive", action="store_true",
                       help="also build level 1 and adaptive stripes")
     mode.add_argument("--single-idat", action="store_true",
@@ -142,13 +160,16 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        compact = args.compact or args.balanced
+        balanced = args.balanced or args.short or args.residual
+        compact = args.compact or balanced
         wide = args.avx512 or compact
         prepare(folder, wide)
         if compact:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "compact.patch"], check=True)
-            if args.balanced:
+            if balanced:
                 expand_search(folder)
+            if args.short or args.residual:
+                select_keys(folder, args.residual)
         driver = folder / "driver"
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
@@ -162,9 +183,9 @@ def main():
                 (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
         if wide:
-            binary = "stripes-compact" if args.compact else "stripes-wide"
-            if args.balanced:
-                binary = "stripes-balanced"
+            profile = next((name for name in ("compact", "balanced", "short", "residual")
+                            if getattr(args, name)), "wide")
+            binary = "stripes-" + profile
             path = driver / "src/main.rt"
             source = path.read_text()
             if source.count("Kernels::None") != 2:
