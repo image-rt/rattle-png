@@ -19,6 +19,10 @@ worker selection. [Results and raw samples](results/adaptive.md) compare the
 original codec, current levels 1 and 6, and parallel encoders at equal
 worker counts.
 
+The [worker reuse experiment](stripes/README.md#reusing-workers) measures
+level 6 with AVX-512 and [reports fresh and warm calls](results/team.md)
+against matching serial controls.
+
 ## Run from the repository root
 
 Follow the [Rattle build instructions](../README.md#build-and-test) first.

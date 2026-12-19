@@ -1,11 +1,13 @@
 # Parallel encoding of one PNG
 
-This experiment splits **one image** into horizontal stripes. Each call
-starts and joins its own Rattle threads. The normal library and CLI use the
-verified 16-lane Paeth encoder on one thread. The separate driver here is
-for trusted RGB8 and RGBA8 fixtures, fixed Paeth, compression level 6 and
+This experiment splits **one image** into horizontal stripes. The original
+driver starts and joins its own Rattle threads on each call. The
+[sequence driver](#reusing-workers) keeps the threads alive across calls.
+The normal library and CLI use the verified 16-lane Paeth encoder on one
+thread. The separate driver here is for trusted RGB8 and RGBA8 fixtures, fixed Paeth, compression level 6 and
 1–16 requested threads. It caps the thread count at the number of rows.
-Passing 0 enables automatic worker selection. The [adaptive study](../photo/ADAPTIVE.md)
+Passing 0 to the original driver enables automatic worker selection.
+The [adaptive study](../photo/ADAPTIVE.md)
 adds level 1 and adaptive search to the same framing and worker tree.
 
 [Latency, peak RSS and file sizes](../results/stripes.md) include the
@@ -101,3 +103,35 @@ TMPDIR=/dev/shm taskset -c 0-15 python3 bench/stripes/measure.py \
     --framing --grid /path/to/kodak --rounds 14 --output .work/framing.csv
 python3 bench/stripes/report.py .work/framing.csv
 ```
+
+## Reusing workers
+
+The [team experiment](../results/team.md) measures one level 6 PNG at a
+time on the same workers. It requires Linux and a processor supporting
+Rattle's `x86-64-v4+vbmi2+vnni+vpopcntdq` target including AVX-512 VBMI.
+The separate wide binaries have no runtime fallback. Build the standard
+drivers with `./bench/build.sh` and `python3 bench/build_compare.py` first.
+
+```sh
+python3 bench/build_compare.py --series
+python3 bench/stripes/build.py --avx512 --check-proof
+python3 bench/stripes/test_wide.py
+python3 bench/stripes/test_team.py
+python3 bench/stripes/test_team_report.py
+taskset -c 0-15 python3 bench/stripes/measure_team.py \
+    --photos /path/to/kodak --rounds 18 --output .work/team.csv
+python3 bench/stripes/team_report.py .work/team.csv
+```
+
+The [team](src/team.rt) accepts a sequence of packed frames with identical
+dimensions and channels. Each leaf of the worker tree owns one row range.
+A barrier releases all workers after the caller loads the next frame.
+A second wait precedes gathering the results in row order. Only the caller
+reads and writes files. The [sequence harness](series.py) samples the
+process before each dispatch and after assembly. It checks all PNG bytes
+against separate calls through [the measurement script](measure_team.py).
+
+The worker count includes the caller. The team and serial controls both
+encode a priming frame per process. The report lists those sessions under
+`warm` and fresh calls under `cold`. See the [measurement details](../results/team.md#measurement-details)
+for timing boundaries, the image order and the peak RSS statistic.

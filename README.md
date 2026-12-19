@@ -175,6 +175,12 @@ shared AMD Ryzen AI Max+ 395. At the same worker count, adaptive search
 was 1.18× as fast as parallel level 1 with 2.22% larger files. Results
 vary with image content and CPU load.
 
+For a smaller size increase, a separate [level 6 experiment](bench/results/team.md)
+reused eight AVX-512 workers across same-size photos. It reached **10.15×
+and 10.47×** over a warmed v0.1.0 with **0.44%** larger files on average.
+Peak RSS rose from 6.0 to 13.6 MiB. Starting eight workers per image gave
+about 5.1× over a fresh v0.1.0 call.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
