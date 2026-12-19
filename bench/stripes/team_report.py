@@ -5,16 +5,18 @@ import gzip
 from statistics import mean, median
 import sys
 
-from measure_team import COLD, PHOTOS, WARM
+from measure_team import MEMORY, PHOTOS, STANDARD, binary
 
 
 def summarize(rows):
-    variants = {"cold": COLD, "warm": WARM}
+    variants = None
     inputs, outputs, order = {}, {}, {}
     rounds, groups = set(), defaultdict(set)
     batches = defaultdict(dict)
     for r in rows:
         mode, driver, n = r["mode"], r["driver"], int(r["threads"])
+        if variants is None:
+            variants = MEMORY if mode == "memory" else STANDARD
         name, i, pos = r["image"], int(r["round"]), int(r["position"])
         dims = tuple(int(r[k]) for k in ("width", "height", "channels"))
         if (driver, n) not in variants.get(mode, ()) or name not in PHOTOS:
@@ -24,7 +26,7 @@ def summarize(rows):
         source = dims, r["input_sha256"]
         if inputs.setdefault(name, source) != source:
             raise ValueError("changed input")
-        key = name, "wide" if driver == "stripes-wide" else "serial", n
+        key = name, binary(driver) if binary(driver).startswith("stripes-") else "serial", n
         output = int(r["bytes"]), r["output_sha256"]
         if outputs.setdefault(key, output) != output:
             raise ValueError("changed output")
@@ -42,8 +44,8 @@ def summarize(rows):
     for mode, drivers in variants.items():
         print(f"### {mode} ({len(rounds)} rounds)\n")
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
-              "Bytes | Growth | ≤1% | Both |")
-        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+              "Bytes | Growth | ≤1% | Both | Max MiB |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         for driver, n in drivers:
             times, peaks, sizes = defaultdict(list), [], {}
             for dims, names in groups.items():
@@ -51,7 +53,7 @@ def summarize(rows):
                     batch = batches[mode, driver, n, i, dims]
                     if set(batch) != set(range(int(mode == "cold"), len(names) + 1)):
                         raise ValueError("incomplete batch")
-                    if mode == "warm":
+                    if mode != "cold":
                         if batch[0]["image"] != batch[len(names)]["image"]:
                             raise ValueError("wrong priming image")
                         peaks.append(max(int(r["peak_kib"]) for r in batch.values()))
@@ -78,7 +80,7 @@ def summarize(rows):
             ratio = "—" if (driver, n) == drivers[0] else f"{current/ns:.2f}×"
             print(f"| {driver} | {n} | {ns/1e6:.3f} | {p95/1e6:.3f} | {speed:.2f}× | "
                   f"{ratio} | {median(peaks)/1024:.2f} | {mean(sizes.values()):,.0f} | "
-                  f"{rel:+.2%} | {len(within)} | {both} |")
+                  f"{rel:+.2%} | {len(within)} | {both} | {max(peaks)/1024:.3f} |")
         print()
 
 

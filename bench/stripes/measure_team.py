@@ -14,12 +14,25 @@ COLD = [("original", 1), ("rattle-png", 1)] + [("stripes-wide", n) for n in (1, 
 WARM = [("series-original", 1), ("series-current", 1)] + [
     ("stripes-wide", n) for n in (1, 4, 5, 6, 8, 10, 12, 16)
 ]
+STANDARD = {"cold": COLD, "warm": WARM}
+MEMORY = {"memory": WARM[:2] + [
+    (driver, n) for n in (6, 7, 8)
+    for driver in ("stripes-wide", "recycle-wide", "stripes-compact", "recycle-compact")
+]}
 FIELDS = ("mode", "driver", "threads", "round", "position", "image", "width", "height",
           "channels", "ns", "base_kib", "peak_kib", "bytes", "input_sha256", "output_sha256")
 PHOTOS = {f"kodim{i:02}" for i in range(1, 25)}
 
 
-def prepare(folder, photos):
+def binary(driver):
+    return driver.replace("recycle-", "stripes-")
+
+
+def prepare(folder, photos, variants):
+    controls = dict.fromkeys(COLD[:2] + [
+        (binary(driver), n) for drivers in variants.values() for driver, n in drivers
+        if not driver.startswith("series-")
+    ])
     groups = defaultdict(list)
     sources, expected = {}, {}
     for g, name, dims, pixels in run.cases(False, photos):
@@ -32,10 +45,8 @@ def prepare(folder, photos):
         raw = folder / name
         raw.write_bytes(pixels)
         rows = run.invoke("rattle-png", "filter", dims, 6, raw)[0]
-        for driver, n in dict.fromkeys(COLD + WARM):
-            if driver.startswith("series-"):
-                continue
-            arg = n if driver == "stripes-wide" else 6
+        for driver, n in controls:
+            arg = n if driver.startswith("stripes-") else 6
             data = run.invoke(driver, "encode", dims, arg, raw)[0]
             if run.residuals(data, dims) != rows:
                 raise ValueError((name, driver, n, "different Paeth rows"))
@@ -51,8 +62,8 @@ def prepare(folder, photos):
     return groups, sources, expected
 
 
-def measure(folder, photos, rounds, writer):
-    groups, sources, expected = prepare(folder, photos)
+def measure(folder, photos, rounds, writer, variants=STANDARD):
+    groups, sources, expected = prepare(folder, photos, variants)
     rng = random.Random(8194)
     for i in range(rounds):
         print(f"round {i+1}/{rounds}", flush=True)
@@ -65,20 +76,22 @@ def measure(folder, photos, rounds, writer):
             with batch.open("wb") as f:
                 for name in sequence:
                     f.write((folder / name).read_bytes())
-            for mode in order(["cold", "warm"], i):
-                for driver, n in order(COLD if mode == "cold" else WARM, i):
-                    arg = n if driver == "stripes-wide" else 6
-                    if mode == "warm":
-                        calls = invoke(driver, dims, arg, batch, len(sequence))
+            for mode in order(list(variants), i):
+                for driver, n in order(variants[mode], i):
+                    name_of_binary = binary(driver)
+                    arg = n if name_of_binary.startswith("stripes-") else 6
+                    if mode != "cold":
+                        calls = invoke(name_of_binary, dims, arg, batch, len(sequence),
+                                       recycle=driver.startswith("recycle-"))
                     else:
                         calls = (run.invoke(driver, "encode", dims, arg, folder / name)
                                  for name in names)
                     for pos, (name, result) in enumerate(zip(
-                            sequence if mode == "warm" else names, calls, strict=True),
+                            sequence if mode != "cold" else names, calls, strict=True),
                             start=int(mode == "cold")):
                         png, ns, base, peak = result
                         digest = run.digest(png)
-                        if digest != expected[name, driver, n]:
+                        if digest != expected[name, name_of_binary, n]:
                             raise ValueError((name, driver, n, "output changed"))
                         writer.writerow((mode, driver, n, i+1, pos, name, *dims, ns, base, peak,
                                          len(png), sources[name], digest))
@@ -86,6 +99,8 @@ def measure(folder, photos, rounds, writer):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--memory", action="store_true",
+                        help="pair compact and full planners with both buffer policies")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--photos", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -96,7 +111,7 @@ def main():
             "w", dir=args.output.parent, newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(FIELDS)
-        measure(Path(tmp), args.photos, args.rounds, writer)
+        measure(Path(tmp), args.photos, args.rounds, writer, MEMORY if args.memory else STANDARD)
         f.flush()
         os.link(f.name, args.output)
 

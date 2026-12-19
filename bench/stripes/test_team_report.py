@@ -3,13 +3,13 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from measure_team import COLD, PHOTOS, WARM
+from measure_team import MEMORY, PHOTOS, STANDARD
 from team_report import summarize
 
 
-def fixtures():
+def fixtures(matrix=STANDARD):
     names = sorted(PHOTOS)
-    for mode, variants in (("warm", WARM), ("cold", COLD)):
+    for mode, variants in matrix.items():
         for driver, n in variants:
             for j in range(int(mode == "cold"), len(names) + 1):
                 name = names[j - 1]
@@ -25,8 +25,20 @@ class Report(unittest.TestCase):
         out = StringIO()
         with redirect_stdout(out):
             summarize(fixtures())
-        line = "| stripes-wide | 8 | 0.100 | 0.100 | 10.00× | 10.00× | 8.00 | 101 | +1.00% | 24 | 24 |"
+        line = "| stripes-wide | 8 | 0.100 | 0.100 | 10.00× | 10.00× | 8.00 | 101 | +1.00% | 24 | 24 | 8.000 |"
         self.assertEqual(out.getvalue().count(line), 2)
+
+    def test_reuse_requires_matching_outputs_and_counts_priming_memory(self):
+        rows = list(fixtures(MEMORY))
+        frame = next(r for r in rows if r["driver"] == "recycle-compact" and not r["position"])
+        frame["peak_kib"] = 9216
+        out = StringIO()
+        with redirect_stdout(out):
+            summarize(rows)
+        self.assertEqual(out.getvalue().count(" | 9.000 |"), 1)
+        frame["output_sha256"] = "changed"
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "changed output"):
+            summarize(rows)
 
     def test_incomplete_or_duplicate(self):
         rows = list(fixtures())
