@@ -3,6 +3,8 @@ import argparse
 import csv
 import os
 from pathlib import Path
+import struct
+import subprocess
 import sys
 import tempfile
 import zlib
@@ -55,10 +57,38 @@ def sample(folder, group, name, dims, pixels, rounds):
         yield (group, name, "compress", "rattle-png", 1, i + 1, ns, base, peak, len(data), row_hash)
 
 
+def grid_cases(directory):
+    """A second run at fixed 4K resolution with and without opaque alpha."""
+    tiles = []
+    for n in range(1, 25):
+        path = directory.resolve() / f"kodim{n:02}.png"
+        with path.open("rb") as f:
+            w, h = struct.unpack(">II", f.read(24)[16:])
+        if sorted((w, h)) != [512, 768]:
+            raise ValueError(f"unexpected dimensions {path}")
+        transform = ["-transpose"] if w < h else []
+        tiles.append(subprocess.check_output(["magick", path, *transform, "-depth", "8", "rgb:-"]))
+    # Five 768x512 tiles per row. The bottom 112 scanlines reuse the first
+    # tile in the last slot. The composite stays in temporary storage.
+    rgb = bytearray()
+    for y in range(2160):
+        start = y % 512 * 768 * 3
+        for x in range(5):
+            tile = tiles[(y // 512 * 5 + x) % 24]
+            rgb.extend(tile[start:start + 768 * 3])
+    yield "grid-rgb", "kodak", (3840, 2160, 3), rgb
+    rgba = bytearray([255]) * (3840 * 2160 * 4)
+    for c in range(3):
+        rgba[c::4] = rgb[c::3]
+    yield "grid-rgba", "kodak", (3840, 2160, 4), rgba
+    yield "2160p", "gradient", (3840, 2160, 4), run.gradient(3840, 2160)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     images = parser.add_mutually_exclusive_group()
     images.add_argument("--photos", type=Path)
+    images.add_argument("--grid", type=Path)
     images.add_argument("--smoke", action="store_true")
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--output", type=Path, required=True)
@@ -72,7 +102,8 @@ def main():
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(["group", "image", "operation", "driver", "threads", "round", "ns",
                          "base_kib", "peak_kib", "bytes", "input_sha256"])
-        for case in run.cases(args.smoke, args.photos):
+        corpus = grid_cases(args.grid) if args.grid else run.cases(args.smoke, args.photos)
+        for case in corpus:
             print(case[0], case[1], flush=True)
             writer.writerows(sample(Path(tmp), *case, args.rounds))
         f.flush()
