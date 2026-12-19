@@ -1,0 +1,153 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -13,6 +13,7 @@
+ use core::slice::chunk_at_mut;
+
+ ghost { from Rattle.deflate.specs.Labels use turn };
++ghost { from Prim.Native.Nat use bit_and };
+ ghost {
+   from RattleAssembly.Mnemonics use
+     add, at, cmp, eax, imm, indexed, jb, label, machine_code, mov, movzx, r8, rax, rcx, rdi, rdx,
+@@ -283,28 +284,45 @@
+     }
+ }
+
+-/// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
++/// Choose the cheapest step. Only compare the shorter alternative
++/// when the group might contain a match of at least four bytes.
+ /// `costs` starts up to four places earlier. Strip tags from both suffixes
+ /// before adding the signed shortening adjustment or comparing costs.
+ #[inline(always)]
+-fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
++fn settle(shorten: bool, byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
+     requires prices { (1 ≤ i) × (i ≤ 4) × (types.prices-PRICES ≤ length prices.now) }
+     requires costs { 255 + i < length costs.old }
+ {
+     let step = costs[i];
+     let len = (step & 0xff) as usize;
+-    let (less, all) = (
+-        prices[SHORTER + len].wrapping_add(costs[len + i - 1] & HIGH),
+-        costs[len + i] & HIGH,
+-    );
+-    let best = step.wrapping_add(if less.cast_signed() < all.cast_signed() {
+-        less
++    let best = if shorten {
++        let (less, all) = (
++            prices[SHORTER + len].wrapping_add(costs[len + i - 1] & HIGH),
++            costs[len + i] & HIGH,
++        );
++        step.wrapping_add(if less.cast_signed() < all.cast_signed() {
++            less
++        } else {
++            all
++        })
+     } else {
+-        all
+-    });
++        step.wrapping_add(costs[len + i] & HIGH)
++    };
+     let best = least(best, rest.wrapping_add(prices[byte as usize]));
+     costs[i] = best;
+     best & HIGH
++}
++
++/// The low byte holds the ordinary length. Matches of at most three
++/// bytes cannot lose one byte and remain legal DEFLATE matches.
++#[inline(always)]
++fn minimum(a: u64, b: u64, c: u64, d: u64) -> bool
++    ensures lengths {
++        result ≡ true → (bit_and a 255 ≤ 3) × (bit_and b 255 ≤ 3)
++            × (bit_and c 255 ≤ 3) × (bit_and d 255 ≤ 3)
++    }
++{
++    (a | b | c | d) & 0xff < 4
+ }
+
+ /// Whether the step has the bit `COVERS`.
+@@ -331,17 +349,24 @@
+             if covers(costs[1] | costs[2] | costs[3] | costs[4]) {
+                 break;
+             }
+-            rest = settle(window[HERE + i - 1], 4, rest, prices, costs);
+-            rest = settle(window[HERE + i - 2], 3, rest, prices, costs);
+-            rest = settle(window[HERE + i - 3], 2, rest, prices, costs);
+-            rest = settle(window[HERE + i - 4], 1, rest, prices, costs);
++            if minimum(costs[1], costs[2], costs[3], costs[4]) {
++                rest = settle(false, window[HERE + i - 1], 4, rest, prices, costs);
++                rest = settle(false, window[HERE + i - 2], 3, rest, prices, costs);
++                rest = settle(false, window[HERE + i - 3], 2, rest, prices, costs);
++                rest = settle(false, window[HERE + i - 4], 1, rest, prices, costs);
++            } else {
++                rest = settle(true, window[HERE + i - 1], 4, rest, prices, costs);
++                rest = settle(true, window[HERE + i - 2], 3, rest, prices, costs);
++                rest = settle(true, window[HERE + i - 3], 2, rest, prices, costs);
++                rest = settle(true, window[HERE + i - 4], 1, rest, prices, costs);
++            }
+             i -= 4;
+         }
+         i -= 1;
+         let step = table[STEPS + i];
+         if step < COVERS {
+             let (prices, costs) = table.split_at_mut(STEPS + i - 1);
+-            rest = settle(window[HERE + i], 1, rest, prices, costs);
++            rest = settle(true, window[HERE + i], 1, rest, prices, costs);
+             continue;
+         }
+         let (ahead, behind) = (
+--- a/deflate/proofs/Plans.antt
++++ b/deflate/proofs/Plans.antt
+@@ -5,6 +5,9 @@
+ mod Plans {𝓁} ⦃this_target : ThisTarget⦄ where
+ use Rattle.deflate.crate.needs {𝓁} as needs
+ from Rattle.lemmas.specs.Ops use ops
++from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌%◌, ◌≤◌
++from native.Bits use bit_or-mod-two-pow, le-bit_or_left, le-bit_or_right
++from Rattle.lemmas.specs.Base use and_mask
+
+ pub planned-search-follow-at-requires-clause-steps :
+     needs.planned-search-follow-at-requires-clause-steps-goal
+@@ -13,10 +16,6 @@
+ pub planned-search-hurry-at-requires-clause-steps :
+     needs.planned-search-hurry-at-requires-clause-steps-goal
+ planned-search-hurry-at-requires-clause-steps known = grind ops
+-
+-pub wide_plan-add_up-settle-rest-4-requires-clause-prices :
+-    needs.wide_plan-add_up-settle-rest-4-requires-clause-prices-goal
+-wide_plan-add_up-settle-rest-4-requires-clause-prices known = grind ops
+
+ pub wide_plan-add_up-in_bounds-costs-4 : needs.wide_plan-add_up-in_bounds-costs-4-goal
+ wide_plan-add_up-in_bounds-costs-4 known = grind ops
+@@ -28,10 +27,6 @@
+ pub wide_plan-add_up-cast-ahead-2 : needs.wide_plan-add_up-cast-ahead-2-goal
+ wide_plan-add_up-cast-ahead-2 known = grind ops
+
+-pub wide_plan-add_up-settle-rest-3-requires-clause-prices :
+-    needs.wide_plan-add_up-settle-rest-3-requires-clause-prices-goal
+-wide_plan-add_up-settle-rest-3-requires-clause-prices known = grind ops
+-
+ pub wide_plan-add_up-in_bounds-costs-3 : needs.wide_plan-add_up-in_bounds-costs-3-goal
+ wide_plan-add_up-in_bounds-costs-3 known = grind ops
+
+@@ -40,3 +35,21 @@
+
+ pub wide_plan-add_up-in_bounds-costs : needs.wide_plan-add_up-in_bounds-costs-goal
+ wide_plan-add_up-in_bounds-costs known = grind ops
++
++-- Taking the low byte commutes with OR. Neither operand's low
++-- byte can exceed the low byte of the combined flags.
++low_bytes : (x y : ℕ) → (bit_and x 255 ≤ bit_and (bit_or x y) 255)
++    × (bit_and y 255 ≤ bit_and (bit_or x y) 255)
++low_bytes x y =
++    let a = x % 256 in
++    let b = y % 256 in
++    let left = le-bit_or_left a b in
++    let right = le-bit_or_right a b in
++    let rest = bit_or-mod-two-pow 8 x y in
++    let hx = and_mask x 8 in
++    let hy = and_mask y 8 in
++    let both = and_mask (bit_or x y) 8 in
++    (omega, omega)
++
++pub wide_plan-minimum-returns-clause-lengths : needs.wide_plan-minimum-returns-clause-lengths-goal
++wide_plan-minimum-returns-clause-lengths known = grind (ops, low_bytes)

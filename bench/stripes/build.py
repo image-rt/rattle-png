@@ -105,7 +105,12 @@ def check_final_flag(folder, bazel):
 
 def check_loop_bound(folder, bazel, flags, mode):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode in ("lead-fast", "lead-tail"):
+    if mode == "min4":
+        path = folder / "deflate/src/wide_plan.rt"
+        marker, replacement = "(a | b | c | d) & 0xff < 4", "(a | b | c | d) & 0xff < 5"
+        function = "wide_plan-minimum"
+        message = "Rejected skipping shortening for a four-byte match"
+    elif mode in ("lead-fast", "lead-tail"):
         path = folder / "deflate/src/planned.rt"
         if mode == "lead-fast":
             marker, replacement = "if stop - at < 2 { break; }", "if stop - at < 1 { break; }"
@@ -154,7 +159,11 @@ def check_loop_bound(folder, bazel, flags, mode):
     try:
         result = subprocess.run([bazel, "build", *flags, f"//{folder}/deflate"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if result.returncode == 0 or f"error: `{function}` has goals" not in result.stdout:
+        diagnostic = f"error: `{function}` has goals" in result.stdout
+        if mode == "min4":
+            diagnostic |= (f"{folder}/deflate/proofs/Plans.antt:" in result.stdout
+                           and "wide_plan-minimum-returns-clause-lengths" in result.stdout)
+        if result.returncode == 0 or not diagnostic:
             raise RuntimeError(result.stdout)
     finally:
         path.write_text(source)
@@ -351,6 +360,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--combined", choices=("lead-shift4", "min4", "lead-min4"),
+                      help="combine grouped planner checks with optional leading literals")
     mode.add_argument("--emission", choices=("lead-fast", "lead-tail", "lead-both"),
                       help="try a leading literal in one or both token loops")
     mode.add_argument("--shortening", choices=("smooth", "whole", "whole4", "shift4", "quarter", "rebate"),
@@ -391,6 +402,11 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        minimum = args.combined in ("min4", "lead-min4")
+        if args.combined:
+            args.shortening = "shift4"
+            if args.combined.startswith("lead-"):
+                args.emission = "lead-fast"
         if args.dispatch or args.shortening or args.emission:
             args.shift = True
         if args.shift:
@@ -521,6 +537,10 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{change}.patch"], check=True)
             binary = "stripes-" + args.shortening
+        if minimum:
+            subprocess.run(["git", "apply", "--directory", folder, HERE / "layout/min4.patch"], check=True)
+        if args.combined:
+            binary = "stripes-" + args.combined
         if args.suffix:
             # Ordered moves the two independent match lookups ahead. Dual
             # expands the recurrence, then pair evaluates it with SIMD.
@@ -545,6 +565,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if minimum:
+                check_loop_bound(folder, bazel, flags, "min4")
             if args.emission:
                 for change in emission:
                     check_loop_bound(folder, bazel, flags, change)
