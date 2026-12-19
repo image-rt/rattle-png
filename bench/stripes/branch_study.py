@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from cost_study import DIMS, read
-from measure_team import TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, PHOTOS, command, run
+from measure_team import WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, PHOTOS, command, run
 
 PERIOD = 1009
 CYCLE_PERIOD = 100003
@@ -104,12 +104,14 @@ if __name__ == "__main__":
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--carry", action="store_const", dest="drivers", const=CARRY_DRIVERS,
                        help="profile cycles by symbol for suffix variants")
+    study.add_argument("--writes", action="store_const", dest="drivers", const=WRITE_DRIVERS,
+                       help="profile cycles by symbol for grouped writes")
     study.add_argument("--tokens", action="store_const", dest="drivers", const=TOKEN_DRIVERS,
                        help="profile cycles by symbol for token checks")
     args = parser.parse_args()
     if args.report:
         if not args.drivers:
-            parser.error("--report requires --carry or --tokens")
+            parser.error("--report requires --carry, --tokens or --writes")
         cycle_report(read(args.report), args.drivers)
     else:
         with tempfile.TemporaryDirectory() as tmp:
