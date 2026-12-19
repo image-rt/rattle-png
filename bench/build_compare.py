@@ -12,6 +12,7 @@ REVISIONS = {
     "byte": "275129b",
     "four": "4415018",
     "sliced": "4dd570e",
+    "paeth": "baa2be0",
 }
 
 
@@ -24,12 +25,12 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     BUILD.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="bench_history_") as tmp:
-        targets = {"paeth": "bench"}
+        targets = {}
         for name, revision in REVISIONS.items():
             prefix = Path(tmp).relative_to(ROOT) / name
             prefix.mkdir()
             source = subprocess.check_output(
-                ["git", "archive", revision, "png", "pngcodec", "bench/BUILD.bazel", "bench/src"]
+                ["git", "archive", revision, "png", "pngcodec", "bench"]
             )
             subprocess.run(["tar", "-x", "-C", prefix], input=source, check=True)
             for package in ("pngcodec", "bench"):
@@ -40,10 +41,12 @@ def main():
         for name, package in targets.items():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / package / "driver",
                             BUILD / name], check=True)
-    if args.avx512:
-        subprocess.run([bazel, "build", "//bench:driver", "--define=variant=assembly"], check=True)
-        subprocess.run(["install", "-m", "755", "bazel-bin/bench/driver", BUILD / "avx512"],
-                       check=True)
+        if args.avx512:
+            driver = targets["paeth"]
+            subprocess.run([bazel, "build", f"//{driver}:driver", "--define=variant=assembly"],
+                           check=True)
+            subprocess.run(["install", "-m", "755", Path("bazel-bin") / driver / "driver",
+                            BUILD / "avx512"], check=True)
 
 
 if __name__ == "__main__":

@@ -49,9 +49,8 @@ and specific to this image.
 
 Use the [build prerequisites](../../README.md#build-and-test), a full Git
 clone with the revisions above, tar and GNU coreutils. Historical packages
-are extracted in a temporary directory and built alongside the working
-tree. The working tree supplies the `paeth` variant. To reproduce its
-recorded code, use the commit containing this report.
+are extracted in a temporary directory. The scalar `paeth` build is
+pinned to `baa2be0`, which added isolated stage timers to the same codec.
 
 ```sh
 python3 bench/build_compare.py
