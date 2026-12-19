@@ -2,6 +2,7 @@
 import argparse
 import csv
 import os
+import random
 from pathlib import Path
 import sys
 import tempfile
@@ -52,10 +53,39 @@ def sample(folder, group, name, dims, pixels, rounds):
                        digest, expected[op, policy])
 
 
+def stress_cases():
+    """Check the cost of missed matches on inputs outside the tuning set."""
+    rng = random.Random(635)
+    # The same random RGB scanline repeated, with filtered strides either
+    # divisible by eight or one byte out of phase. Vary the first byte of
+    # each pixel between rows to avoid a trivial all-zero Paeth residual.
+    for width in (1021, 1024):
+        row = bytearray(rng.randbytes(width * 3))
+        data = bytearray()
+        for i in range(512):
+            row[0::3] = bytes([i % 256]) * width
+            data.extend(row)
+        yield f"bands-{width}", "bands", (width, 512, 3), data
+    w, h = 1024, 512
+    tile = rng.randbytes(64 * 64 * 4)
+    rgba = bytearray()
+    for y in range(h):
+        start = (y % 64) * 64 * 4
+        line = tile[start:start + 64 * 4]
+        for x in range(w // 64):
+            rgba.extend(line if (x + y // 64) % 3 else bytes(64 * 4))
+    yield "tiles", "transparent", (w, h, 4), rgba
+    # Each filtered row is 2,992 bytes. A full match advances by 258,
+    # changing the sampling phase even when the row size is divisible by eight.
+    rgb = rng.randbytes(997 * 3 * 5)
+    yield "periodic", "five-rows", (997, 500, 3), rgb * 100
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     images = parser.add_mutually_exclusive_group()
     images.add_argument("--photos", type=Path)
+    images.add_argument("--stress", action="store_true")
     images.add_argument("--smoke", action="store_true")
     parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument("--rounds", type=int, default=len(DRIVERS))
@@ -70,7 +100,8 @@ def main():
     ) as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(FIELDS)
-        for case in run.cases(args.smoke, args.photos):
+        cases = stress_cases() if args.stress else run.cases(args.smoke, args.photos)
+        for case in cases:
             print(*case[:2], flush=True)
             writer.writerows(sample(Path(tmp), *case, args.rounds))
         f.flush()
