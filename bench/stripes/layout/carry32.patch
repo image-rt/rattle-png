@@ -1,0 +1,45 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -283,9 +283,19 @@
+     }
+ }
+
++/// Keep the packed winner for traceback and carry its untagged price to the left.
++#[inline(always)]
++fn carry(best: u64, literal: u64) -> (u64, u64)
++    ensures price { result.1 ≡ result.0 / 4294967296 }
++{
++    let choice = if best < literal { best } else { literal };
++    (choice, (best >> 32).min(literal >> 32))
++}
++
+ /// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
+ /// `costs` starts up to four places earlier. Strip tags from both suffixes
+ /// before adding the signed shortening adjustment or comparing costs.
++/// Here rest and the return value are unshifted prices.
+ #[inline(always)]
+ fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
+     requires prices { (1 ≤ i) × (i ≤ 4) × (types.prices-PRICES ≤ length prices.now) }
+@@ -302,9 +312,10 @@
+     } else {
+         all
+     });
+-    let best = least(best, rest.wrapping_add(prices[byte as usize]));
+-    costs[i] = best;
+-    best & HIGH
++    let literal = (rest << 32).wrapping_add(prices[byte as usize]);
++    let (choice, price) = carry(best, literal);
++    costs[i] = choice;
++    price
+ }
+
+ /// Whether the step has the bit `COVERS`.
+@@ -362,6 +373,6 @@
+         );
+         cover_fours(i - behind, i, i + ahead, step & 0xffff_ffff_0000, table);
+         i -= behind;
+-        rest = table[STEPS + i] & HIGH;
++        rest = table[STEPS + i] >> 32;
+     }
+ }

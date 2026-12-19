@@ -105,7 +105,12 @@ def check_final_flag(folder, bazel):
 
 def check_loop_bound(folder, bazel, flags, mode):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode == "min4":
+    if mode == "carry32":
+        path = folder / "deflate/src/wide_plan.rt"
+        marker, replacement = "(best >> 32).min", "(best >> 33).min"
+        function = "wide_plan-carry"
+        message = "Rejected losing one bit of the winning match price"
+    elif mode == "min4":
         path = folder / "deflate/src/wide_plan.rt"
         marker, replacement = "(a | b | c | d) & 0xff < 4", "(a | b | c | d) & 0xff < 5"
         function = "wide_plan-minimum"
@@ -360,6 +365,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--carry", choices=("splitmin", "splitcmp", "carry32"),
+                      help="vary how Lead Fast carries the next suffix price")
     mode.add_argument("--combined", choices=("lead-shift4", "min4", "lead-min4"),
                       help="combine grouped planner checks with optional leading literals")
     mode.add_argument("--emission", choices=("lead-fast", "lead-tail", "lead-both"),
@@ -402,6 +409,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.carry:
+            args.emission = "lead-fast"
         minimum = args.combined in ("min4", "lead-min4")
         if args.combined:
             args.shortening = "shift4"
@@ -526,6 +535,10 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "cost" / f"{change}.patch"], check=True)
             binary = "stripes-" + args.emission
+        if args.carry:
+            subprocess.run(["git", "apply", "--directory", folder,
+                            HERE / "layout" / f"{args.carry}.patch"], check=True)
+            binary = "stripes-" + args.carry
         if args.shortening:
             changes = {
                 "shift4": ("whole4",),  # Only combine the four cover checks.
@@ -565,6 +578,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.carry == "carry32":
+                check_loop_bound(folder, bazel, flags, "carry32")
             if minimum:
                 check_loop_bound(folder, bazel, flags, "min4")
             if args.emission:

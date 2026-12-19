@@ -1,0 +1,16 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -302,9 +302,9 @@
+     } else {
+         all
+     });
+-    let best = least(best, rest.wrapping_add(prices[byte as usize]));
+-    costs[i] = best;
+-    best & HIGH
++    let literal = rest.wrapping_add(prices[byte as usize]);
++    costs[i] = least(best, literal);
++    if best < literal { best & HIGH } else { literal & HIGH }
+ }
+
+ /// Whether the step has the bit `COVERS`.
