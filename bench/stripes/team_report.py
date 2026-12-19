@@ -11,14 +11,20 @@ from measure_team import (
 )
 
 
+def p95(values):
+    ordered = sorted(values)
+    return ordered[(95 * len(ordered) - 1) // 100]
+
+
 def summarize(rows):
-    variants = None
+    variants = waits = None
     inputs, outputs, order = {}, {}, {}
     rounds, groups = set(), defaultdict(set)
     batches = defaultdict(dict)
     for r in rows:
         mode, driver, n = r["mode"], r["driver"], int(r["threads"])
         if variants is None:
+            waits = "max_wait_ns" in r
             if mode in AFFINITY:
                 variants = AFFINITY
             else:
@@ -35,6 +41,8 @@ def summarize(rows):
             raise ValueError("invalid measurement")
         if mode in CPU_STUDIES and int(r.get("cpu_ns", 0)) <= 0:
             raise ValueError("missing CPU time")
+        if ("max_wait_ns" in r) != waits or (waits and (mode not in CPU_STUDIES or int(r["max_wait_ns"]) < 0)):
+            raise ValueError("invalid or missing run queue delay")
         source = dims, r["input_sha256"]
         if inputs.setdefault(name, source) != source:
             raise ValueError("changed input")
@@ -68,9 +76,9 @@ def summarize(rows):
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
               f"Bytes | Growth | ≤1% | Both (≥{goal}×) | Max MiB | Worst growth |")
         print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-        cpu_rows, shift_rows = [], []
+        cpu_rows, shift_rows, wait_rows = [], [], []
         for driver, n in drivers:
-            cpu, rss = defaultdict(list), []
+            cpu, rss, delays = defaultdict(list), [], []
             times, peaks, sizes = defaultdict(list), [], {}
             for dims, names in groups.items():
                 for i in rounds:
@@ -90,6 +98,8 @@ def summarize(rows):
                         if mode in CPU_STUDIES:
                             cpu[r["image"]].append(int(r["cpu_ns"]))
                             rss.append(int(r["base_kib"]))
+                            if waits:
+                                delays.append(int(r["max_wait_ns"]))
                         times[r["image"]].append(int(r["ns"]))
                         sizes[r["image"]] = int(r["bytes"])
             if cpu:
@@ -97,8 +107,9 @@ def summarize(rows):
                 cpu_rows.append((label, mean(map(median, cpu.values())), median(rss)))
             typical = {name: median(vals) for name, vals in times.items()}
             ns = mean(typical.values())
-            values = sorted(x for vals in times.values() for x in vals)
-            p95 = values[(95 * len(values) - 1) // 100]
+            tail = p95(x for vals in times.values() for x in vals)
+            if waits:
+                wait_rows.append((driver, n, median(delays), p95(delays)))
             if (driver, n) == drivers[0]:
                 original, baseline = typical, sizes
             if (driver, n) == drivers[1]:
@@ -114,7 +125,7 @@ def summarize(rows):
                                    ratios[worst_photo], sum(13 * typical[k] <= original[k] for k in within)))
             speed = mean(original.values()) / ns
             ratio = "—" if (driver, n) == drivers[0] else f"{current/ns:.2f}×"
-            print(f"| {driver} | {n} | {ns/1e6:.3f} | {p95/1e6:.3f} | {speed:.{precision}f}× | "
+            print(f"| {driver} | {n} | {ns/1e6:.3f} | {tail/1e6:.3f} | {speed:.{precision}f}× | "
                   f"{ratio} | {median(peaks)/1024:.2f} | {mean(sizes.values()):,.0f} | "
                   f"{rel:+.2%} | {len(within)} | {both} | {max(peaks)/1024:.3f} | {worst:+.3%} |")
         print()
@@ -123,6 +134,12 @@ def summarize(rows):
             print("|---|---:|---:|---|---:|---:|")
             for driver, ns20, speed20, photo, low, passed in shift_rows:
                 print(f"| {driver} | {ns20/1000:.1f} | {speed20:.5f}× | {photo} | {low:.5f}× | {passed} |")
+            print()
+        if wait_rows:
+            print("| Build | Workers | Median max wait ms | P95 max wait ms |")
+            print("|---|---:|---:|---:|")
+            for name, n, typical_wait, tail_wait in wait_rows:
+                print(f"| {name} | {n} | {typical_wait/1e6:.3f} | {tail_wait/1e6:.3f} |")
             print()
         if cpu_rows:
             print("| Build | CPU ms/frame | Median RSS before warm call (KiB) |")

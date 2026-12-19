@@ -15,7 +15,7 @@ import tempfile
 from measure_team import (
     POOLS, DISPATCH, SHIFTS, PROBES, PROBE_BINARIES, COST, COST_BINARIES, LAYOUT, LAYOUT_BINARIES, SUFFIX, SUFFIX_BINARIES, PHOTOS, order, run,
 )
-from team_report import pool, read, summarize
+from team_report import p95, pool, read, summarize
 
 DRIVERS = ("stripes-handoff", *COST_BINARIES)
 SUFFIX_DRIVERS = ("stripes-handoff", *SUFFIX_BINARIES)
@@ -87,7 +87,7 @@ def report(rows, drivers=DRIVERS, events=EVENTS):
 
 
 def windows(sweeps, study=COST):
-    """Compare each complete forward and reverse rotation against handoff."""
+    """Compare each complete forward and reverse rotation against the first parallel driver."""
     mode, = study
     drivers = [name for name, _ in study[mode]]
     width = 2 * len(drivers)
@@ -109,8 +109,11 @@ def windows(sweeps, study=COST):
     total = max(int(r["round"]) for r in rows) // width
     print(total, "paired rotations of", width, "rounds each")
     print("driver metric faster median_change min_change max_change")
-    for metric in ("ns", "cpu_ns"):
+    for metric in ("ns", "cpu_ns", "p95_ns"):
         def costs(driver):
+            if metric == "p95_ns":
+                return [p95(x for group in samples["ns", i, driver].values() for x in group)
+                        for i in range(total)]
             return [mean(map(median, samples[metric, i, driver].values())) for i in range(total)]
         control = costs(drivers[2])
         for driver in drivers[3:]:

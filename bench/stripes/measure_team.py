@@ -203,7 +203,7 @@ def prepare(folder, photos, variants):
     return groups, sources, expected
 
 
-def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194):
+def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=False):
     groups, sources, expected = prepare(folder, photos, variants)
     rng = random.Random(seed)
     for i in range(rounds):
@@ -232,7 +232,7 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194):
                         calls = invoke(exe, dims, arg, batch, len(frames), *extra,
                                        recycle=driver.startswith("recycle-"),
                                        inplace=driver.startswith("inplace-"), cpu=cpu,
-                                       cores=placement(driver, i))
+                                       cores=placement(driver, i), waits=waits)
                     else:
                         calls = (run.invoke(driver, "encode", dims, arg, folder / name)
                                  for name in names)
@@ -300,12 +300,17 @@ def main():
                        help="trade some of the saved memory for a larger search table")
     study.add_argument("--memory", action="store_const", const=MEMORY, dest="variants",
                        help="pair compact and full planners with both buffer policies")
+    parser.add_argument("--waits", action="store_true", help="record maximum run queue delay per frame")
     parser.add_argument("--seed", type=int, default=8194, help="shuffle the photo order independently of driver rotation")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--photos", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     allowed = os.sched_getaffinity(0)
+    if args.waits and not mode_uses_cpu(args.variants):
+        parser.error("--waits requires a study with CPU timing")
+    if args.variants is POOLS and allowed != set(range(16)):
+        parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
     if args.variants is AFFINITY and not set(range(32)) <= allowed:
         parser.error("the affinity study requires CPUs 0 through 31")
     if args.rounds < 1 or args.output.exists():
@@ -313,9 +318,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile(
             "w", dir=args.output.parent, newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(FIELDS + (("cpu_ns",) if mode_uses_cpu(args.variants) else ()))
+        metrics = ("cpu_ns",) if mode_uses_cpu(args.variants) else ()
+        writer.writerow(FIELDS + metrics + (("max_wait_ns",) if args.waits else ()))
         try:
-            measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD, args.seed)
+            measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD, args.seed, args.waits)
         finally:
             if args.variants is AFFINITY:
                 os.sched_setaffinity(0, allowed)

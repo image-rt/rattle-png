@@ -36,6 +36,7 @@ class Counters(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "incomplete batch"):
                 windows([rows[:-1]])
         self.assertIn("inplace-batch ns 2 -50.00%", out.getvalue())
+        self.assertIn("inplace-batch p95_ns 2 -50.00%", out.getvalue())
         self.assertIn("inplace-batch cpu_ns 0 +0.00%", out.getvalue())
 
     def test_report_checks_samples_and_normalizes_counts(self):

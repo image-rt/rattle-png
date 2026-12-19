@@ -25,9 +25,19 @@ def read_image(proc, size):
 
 
 def cpu_snapshot(pid):
-    """Read Linux scheduled runtime in ns while the driver waits at a frame gate."""
+    """Read scheduled runtime and run queue delay in ns in a single read per task."""
     root = Path(f"/proc/{pid}/task")
-    return {t.name: int((t / "schedstat").read_text().split()[0]) for t in root.iterdir()}
+    runtime, delay = {}, {}
+    for task in root.iterdir():
+        fields = (task / "schedstat").read_text().split()
+        runtime[task.name], delay[task.name] = map(int, fields[:2])
+    return runtime, delay
+
+
+def max_wait(before, after):
+    if before.keys() != after.keys() or not before or any(after[t] < v for t, v in before.items()):
+        raise ValueError("worker set or wait counters changed unexpectedly")
+    return max(after[t] - v for t, v in before.items())
 
 
 def cpu_delta(before, after):
@@ -62,7 +72,7 @@ def pin_workers(pid, cores, workers):
 
 
 def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=False,
-           cpu=False, cores=None, ranked=False):
+           cpu=False, cores=None, ranked=False, waits=False):
     """Return PNG, latency and process RSS. CPU runs append an unscored trailer frame.
 
     The caller appends a copy of the priming image. Workers can exit as
@@ -74,6 +84,8 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
         raise ValueError("expected complete frames of one shape")
     if recycle and inplace:
         raise ValueError("choose one buffer policy")
+    if waits and not cpu:
+        raise ValueError("wait timing needs CPU measurements")
     if ranked and not cpu:
         raise ValueError("ranked timing needs CPU measurements")
     if cpu and count < 2:
@@ -102,7 +114,7 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
                     pin_workers(proc.pid, cores, workers)
                 base = run.rss(proc.pid, "VmRSS")
                 if sample:
-                    before = cpu_snapshot(proc.pid)
+                    before, queued = cpu_snapshot(proc.pid)
                     if len(before) != workers:
                         raise ValueError("expected all workers at dispatch")
                 proc.stdin.write(b"1")
@@ -112,8 +124,10 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
                 # Unbuffered lines avoid hiding markers from select().
                 detail = tuple(int(run.marker(proc)) for _ in range(fields))
                 if sample:
-                    after = cpu_snapshot(proc.pid)
+                    after, finished = cpu_snapshot(proc.pid)
                     detail += (cpu_delta(before, after),)
+                    if waits:
+                        detail += (max_wait(queued, finished),)
                     if ranked:
                         # Thread creation order does not identify stripe order.
                         detail += tuple(sorted(after[t] - before[t] for t in before))
