@@ -112,6 +112,9 @@ def check_writes(folder, bazel, flags):
          "Rejected leaving a phantom literal when the leading slot is unused"),
         ("tally", "(near.min(token as usize), (len >= 3) as u32)", "(near, (len >= 3) as u32)",
          "Rejected counting a literal as a match length"),
+        ("tally", "(near.min(token as usize), (len >= 3) as u32)",
+         "(near.min(token as usize), (len > 3) as u32)",
+         "Rejected missing the distance count for a three-byte match"),
     ):
         if original.count(marker) != 1:
             raise RuntimeError("missing grouped write mutation target")
