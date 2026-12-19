@@ -124,7 +124,8 @@ CARRY_DRIVERS = ("stripes-lead-fast", "stripes-splitmin", "stripes-splitcmp", "s
 CARRY = {"carry": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in CARRY_DRIVERS
 ]}
-TOKEN_DRIVERS = ("stripes-lead-fast", "stripes-late", "stripes-late-limit", "stripes-late-early")
+TOKEN_DRIVERS = ("stripes-lead-fast", "stripes-late", "stripes-late-limit", "stripes-late-early",
+                 "stripes-late-both")
 TOKENS = {"tokens": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in TOKEN_DRIVERS
 ]}

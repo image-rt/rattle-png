@@ -66,14 +66,16 @@ class Deferred(ShiftOutput):
                 self.assertEqual(command(driver), (driver, (2,)))
         costs = {"inplace-lead-fast": 200, "inplace-late": 150}
         rows = [dict(r, round=i, cpu_ns=costs.get(r["driver"], 120))
-                for i in range(1, 13) for r in fixtures(TOKENS)]
+                for i in range(1, 15) for r in fixtures(TOKENS)]
         out = StringIO()
         with redirect_stdout(out):
             windows([rows], TOKENS)
             self.assertIn("inplace-lead-fast inplace-late cpu_ns 1 -25.00%", out.getvalue())
             self.assertIn("inplace-late inplace-late-limit cpu_ns 1 -20.00%", out.getvalue())
+            self.assertIn("inplace-late-early inplace-late-both cpu_ns 0 +0.00%", out.getvalue())
+            self.assertIn("inplace-late-limit inplace-late-both cpu_ns 0 +0.00%", out.getvalue())
             with self.assertRaisesRegex(ValueError, "complete rotations"):
-                windows([[r for r in rows if r["round"] < 12]], TOKENS)
+                windows([[r for r in rows if r["round"] < 14]], TOKENS)
             for driver, _ in TOKENS["tokens"][3:]:
                 with self.assertRaisesRegex(ValueError, "changed output"):
                     summarize([dict(r, output_sha256="changed") if r["driver"] == driver else r for r in rows])

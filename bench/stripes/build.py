@@ -377,7 +377,7 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
-    mode.add_argument("--tokens", choices=("late", "late-limit", "late-early"),
+    mode.add_argument("--tokens", choices=("late", "late-limit", "late-early", "late-both"),
                       help="delay checking the next plan word in Lead Fast")
     mode.add_argument("--carry", choices=("splitmin", "splitcmp", "carry32"),
                       help="vary how Lead Fast carries the next suffix price")
@@ -550,8 +550,12 @@ def main():
                                 HERE / "cost" / f"{change}.patch"], check=True)
             binary = "stripes-" + args.emission
         if args.tokens:
-            patches = ("late",) if args.tokens == "late" else ("late", args.tokens)
-            for patch in patches:
+            token_patches = ["late"]
+            if args.tokens in ("late-limit", "late-both"):
+                token_patches.append("late-limit")
+            if args.tokens in ("late-early", "late-both"):
+                token_patches.append("late-early")
+            for patch in token_patches:
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "cost" / f"{patch}.patch"], check=True)
             binary = "stripes-" + args.tokens
@@ -603,10 +607,9 @@ def main():
             if minimum:
                 check_loop_bound(folder, bazel, flags, "min4")
             if args.tokens:
-                check_loop_bound(folder, bazel, flags, "late")
-                if args.tokens != "late":
-                    check_loop_bound(folder, bazel, flags, args.tokens)
-            if args.emission and args.tokens != "late-limit":
+                for change in token_patches:
+                    check_loop_bound(folder, bazel, flags, change)
+            if args.emission and args.tokens not in ("late-limit", "late-both"):
                 for change in emission:
                     check_loop_bound(folder, bazel, flags, change)
             if args.shortening in ("smooth", "rebate"):

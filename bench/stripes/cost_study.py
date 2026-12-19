@@ -115,7 +115,8 @@ def windows(sweeps, study=COST):
     print(total, "paired rotations of", width, "rounds each")
     comparisons = [(drivers[2], d) for d in drivers[3:]]
     if study == TOKENS:
-        comparisons.extend((drivers[3], d) for d in drivers[4:])
+        late, limit, early, both = drivers[3:]
+        comparisons.extend([(late, limit), (late, early), (late, both), (limit, both), (early, both)])
         print("control", end=" ")
     if study == COMBINED:
         # Compare emission within each planner, then each planning
