@@ -1,0 +1,30 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -286,7 +286,7 @@
+     len.min(extend_match(data, at, from, 0, left.min(LONGEST)))
+ }
+
+-/// Takes planned steps with no branch on their kind, away from the input's ends. It ends at `stop` or beyond, or
++/// Takes planned steps with a literal fast path, away from the input's ends. It ends at `stop` or beyond, or
+ /// before a step that is in doubt: one that the input doesn't bear out, or whose length is 0 or 2 (`0x1fd` tests that).
+ #[inline(never)]
+ fn hurry(
+@@ -310,7 +310,15 @@
+         let (len, distance) = ((step & 0x1ff) as usize, (step >> 16 & 0x7fff) as usize + 1);
+         // The next step is loaded first, since all else waits for it.
+         step = steps[at + len - from];
+-        if step & 0x1fd == 0 || !holds(data, at, distance, len) {
++        if step & 0x1fd == 0 {
++            break;
++        }
++        if len == 1 {
++            blocks.literal(data[at]);
++            at += 1;
++            continue;
++        }
++        if !holds(data, at, distance, len) {
+             break;
+         }
+         blocks.either(data[at], distance, len);

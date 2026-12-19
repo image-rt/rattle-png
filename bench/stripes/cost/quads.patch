@@ -1,0 +1,47 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -308,6 +308,31 @@
+     best & HIGH
+ }
+
++/// The wide chooser encodes the absence of a short match with length
++/// zero. A long match that spans multiple positions has COVERS set.
++#[inline(always)]
++fn literal_run(window: &[u8], i: usize, table: &mut [u64], rest: u64) -> Option<u64>
++    requires { (4 ≤ i) × (i ≤ types.links-PART) × (types.planned-WINDOW ≤ length window.now) × (types.planned-TABLE ≤ length table.old) }
++{
++    let at = STEPS + i;
++    let flags = table[at - 1] | table[at - 2] | table[at - 3] | table[at - 4];
++    if flags & (COVERS | 0x1ff) != 0 { return None; }
++    let mut sum = rest;
++    sum = sum.wrapping_add(table[window[HERE + i - 1] as usize]) & HIGH;
++    table[COSTS + i - 1] = sum;
++    table[at - 1] = sum | 1;
++    sum = sum.wrapping_add(table[window[HERE + i - 2] as usize]) & HIGH;
++    table[COSTS + i - 2] = sum;
++    table[at - 2] = sum | 1;
++    sum = sum.wrapping_add(table[window[HERE + i - 3] as usize]) & HIGH;
++    table[COSTS + i - 3] = sum;
++    table[at - 3] = sum | 1;
++    sum = sum.wrapping_add(table[window[HERE + i - 4] as usize]) & HIGH;
++    table[COSTS + i - 4] = sum;
++    table[at - 4] = sum | 1;
++    Some(sum)
++}
++
+ /// Whether the step has the bit `COVERS`.
+ #[inline(always)]
+ fn covers(step: u64) -> bool {
+@@ -328,6 +353,11 @@
+     let (mut i, mut rest) = (PART, 0);
+     'places: while i > 0 {
+         'fours: while i > 4 {
++            if let Some(sum) = literal_run(window, i, table, rest) {
++                rest = sum;
++                i -= 4;
++                continue;
++            }
+             let (prices, costs) = table.split_at_mut(COSTS + i - 5);
+             if covers(costs[STEPS - COSTS + 4]) {
+                 break;

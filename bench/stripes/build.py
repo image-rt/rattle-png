@@ -85,6 +85,24 @@ def check_final_flag(folder, bazel):
     print("Rejected premature BFINAL in the stripe proof")
 
 
+def check_batch(folder, bazel, flags):
+    """Three bytes remaining cannot justify four literal writes in follow."""
+    path = folder / "deflate/src/planned.rt"
+    source = path.read_text()
+    marker = "if stop - at >= 4 &&"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing literal run bound")
+    path.write_text(source.replace(marker, marker.replace("4", "3")))
+    try:
+        result = subprocess.run([bazel, "build", *flags, f"//{folder}/deflate"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0 or "error: `planned-follow` has goals" not in result.stdout:
+            raise RuntimeError(result.stdout)
+    finally:
+        path.write_text(source)
+    print("Rejected four literal writes with only three bytes left")
+
+
 def check_distance(folder, bazel, flags):
     """A distance minus one equal to REACH is outside the window."""
     path = folder / "deflate/src/planned.rt"
@@ -251,6 +269,8 @@ def main():
                       help="sample Paeth residuals with a 20 Ki-token queue")
     mode.add_argument("--handoff", action="store_true",
                       help="compare a completion barrier and alternating result slots")
+    mode.add_argument("--cost", choices=("literal", "batch", "quads"),
+                      help="vary the DEFLATE token or suffix cost loop in the handoff driver")
     mode.add_argument("--lean", action="store_true",
                       help="omit unused secondary links and drain the bit writer at 2 KiB")
     mode.add_argument("--direct", action="store_true",
@@ -277,7 +297,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        lean = args.lean or args.handoff
+        handoff = args.handoff or args.cost is not None
+        lean = args.lean or handoff
         direct = args.direct or lean
         reserved = args.reserved or direct
         workspace = args.workspace or reserved
@@ -354,9 +375,13 @@ def main():
             if enabled:
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "workspace" / f"{patch}.patch"], check=True)
-        if args.handoff:
+        if handoff:
             subprocess.run(["git", "apply", "--directory", folder,
                             HERE / "lanes/handoff.patch"], check=True)
+        if args.cost:
+            subprocess.run(["git", "apply", "--directory", folder,
+                            HERE / "cost" / f"{args.cost}.patch"], check=True)
+            binary = "stripes-" + args.cost
         (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
         drivers = {binary: driver}
         if args.adaptive:
@@ -372,6 +397,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.cost == "batch":
+                check_batch(folder, bazel, flags)
             if workspace:
                 check_tokens(folder, bazel, flags)
             if scheduling:

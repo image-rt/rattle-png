@@ -1,0 +1,52 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -286,7 +286,7 @@
+     len.min(extend_match(data, at, from, 0, left.min(LONGEST)))
+ }
+
+-/// Takes planned steps with no branch on their kind, away from the input's ends. It ends at `stop` or beyond, or
++/// Takes planned steps with a literal fast path, away from the input's ends. It ends at `stop` or beyond, or
+ /// before a step that is in doubt: one that the input doesn't bear out, or whose length is 0 or 2 (`0x1fd` tests that).
+ #[inline(never)]
+ fn hurry(
+@@ -308,6 +308,20 @@
+     }
+     'steps: while at < stop {
+         let (len, distance) = ((step & 0x1ff) as usize, (step >> 16 & 0x7fff) as usize + 1);
++        let j = at - from;
++        // Lengths zero and one both emit a single literal in follow.
++        // Preserve individual tokens and stay within this block reservation.
++        let mask = step | steps[j + 1] | steps[j + 2] | steps[j + 3];
++        if mask & 0x1fe == 0 && at + 4 <= stop {
++            blocks.literal(data[at]);
++            blocks.literal(data[at + 1]);
++            blocks.literal(data[at + 2]);
++            blocks.literal(data[at + 3]);
++            at += 4;
++            step = steps[j + 4];
++            if step & 0x1fd == 0 { break; }
++            continue;
++        }
+         // The next step is loaded first, since all else waits for it.
+         step = steps[at + len - from];
+         if step & 0x1fd == 0 || !holds(data, at, distance, len) {
+@@ -345,7 +359,16 @@
+     ensures { specs.Passed blocks.old blocks.new stop result }
+ {
+     'steps: while at < stop {
+-        let step = steps[at - from];
++        let j = at - from;
++        let step = steps[j];
++        if stop - at >= 4 && (step | steps[j + 1] | steps[j + 2] | steps[j + 3]) & 0x1fe == 0 {
++            blocks.literal(data[at]);
++            blocks.literal(data[at + 1]);
++            blocks.literal(data[at + 2]);
++            blocks.literal(data[at + 3]);
++            at += 4;
++            continue;
++        }
+         let (len, distance) = ((step & 0x1ff) as usize, (step >> 16 & 0x7fff) as usize + 1);
+         if len >= 3 && distance <= at {
+             let len = checked(data, at, data.len() - at, distance, len);
