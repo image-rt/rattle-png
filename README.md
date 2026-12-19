@@ -322,6 +322,13 @@ eight paired rotations and raised P95 latency by 6.32%. The four
 parallel builds produced identical PNGs and reached the same peak
 RSS on the mixed inputs. Lead Fast remains the parallel reference.
 
+[Deferring the next token check](bench/results/tokens.md) and
+allowing earlier use of the fast path reduced CPU time in **11 of
+12 paired rotations** with Late Both. Its CPU savings against Lead
+Fast were about 0.9% in both studies. Mean latency rose 1.98% in
+112 rounds on the busy host and fell 1.46% in the separate 56-round
+follow-up. All five parallel builds preserved the Shift 8 bytes.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

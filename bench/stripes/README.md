@@ -1191,3 +1191,63 @@ position in both directions over 12 rounds. Each paired comparison
 uses the parallel Lead Fast control in the same rotation. The
 [results](../results/carry.md) include the commands for reading
 the archived timings, hardware counters and cycle samples.
+
+## Deferring the next token check
+
+In Lead Fast, `hurry` reads a plan word, conditionally emits a
+leading literal, then checks the selected word. Lengths zero and
+two fall back to `follow`. For an ordinary step the fast path loads
+the successor and tests its length before committing the current
+token. This last test can send a valid current step to `follow`
+because a later one needs attention.
+
+* [Late](cost/late.patch) leaves the successor test to the next
+  iteration. It keeps the early load, the selected length check and
+  the check that the input actually contains the requested match.
+  A word with length zero or two cannot pass the leading literal
+  test, so the cursor stays at the fallback position.
+* [Late Limit](cost/late-limit.patch) also computes the last reserved
+  position once. The loop runs while the cursor is strictly below
+  that position. Saturating subtraction covers an empty reservation.
+* [Late Early](cost/late-early.patch) also uses Late, with the original
+  reservation test. It lets mixed parts enter the fast path before
+  a full 32 KiB of history is available. The match distance must
+  fit in the available prefix before the encoder reads a match.
+  Otherwise `follow` handles that position.
+* Late Both applies the loop limit and short history changes together.
+
+The AnTT invariant now relates the preloaded word to the plan entry
+at the current cursor. Length validity is established after the
+optional leading literal. A proof mutation reuses the old index for
+the successor, which is still in bounds but can select a stale word.
+Late Limit and Late Early also test removing their respective room
+and distance checks.
+
+With the serial controls and image directories from the preceding
+studies, run
+
+```sh
+python3 bench/stripes/build.py --emission lead-fast
+python3 bench/stripes/build.py --tokens late
+python3 bench/stripes/build.py --tokens late-limit --check-proof
+python3 bench/stripes/build.py --tokens late-early --check-proof
+python3 bench/stripes/build.py --tokens late-both
+python3 bench/stripes/test_tokens.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --tokens "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --tokens "${inputs[@]}" > .work/tokens-sizes.csv
+taskset -c 0-15 python3 bench/stripes/branch_study.py --tokens --photos /path/to/kodak > .work/tokens-profile.csv
+for seed in 8280 8281 8282 8283 8290 8291; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --tokens --waits --rounds 28 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/tokens-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --tokens --rounds 10 \
+    --photos /path/to/kodak > .work/tokens-hw.csv
+```
+
+The [paired report](../results/tokens.md) compares every variant
+to Lead Fast within the same rotation. It also uses Late as a
+second control to isolate the loop limit and short history changes.
+Each of the seven executables runs in all seven positions in both
+directions over 14 rounds. The last two comparisons measure how
+each change performs when the other one is already present.
