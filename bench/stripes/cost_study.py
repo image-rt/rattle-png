@@ -16,7 +16,7 @@ from measure_team import (
     CARRY, CARRY_DRIVERS, COMBINED, COMBINED_DRIVERS, COST, COST_BINARIES, DISPATCH, EMISSION, EMISSION_DRIVERS,
     LAYOUT, LAYOUT_BINARIES, PHOTOS, POOLS, PROBES, PROBE_BINARIES,
     RECOVERY, RECOVERY_DRIVERS, SHIFT_GROUPS, SHIFTS, SHORTEN_DRIVERS, SHORTENING,
-    SUFFIX, SUFFIX_BINARIES, command, order, run,
+    SUFFIX, SUFFIX_BINARIES, TOKEN_DRIVERS, TOKENS, command, order, run,
 )
 from team_report import p95, pool, read, summarize
 
@@ -114,6 +114,9 @@ def windows(sweeps, study=COST):
     total = max(int(r["round"]) for r in rows) // width
     print(total, "paired rotations of", width, "rounds each")
     comparisons = [(drivers[2], d) for d in drivers[3:]]
+    if study == TOKENS:
+        comparisons.extend((drivers[3], d) for d in drivers[4:])
+        print("control", end=" ")
     if study == COMBINED:
         # Compare emission within each planner, then each planning
         # change while holding the token loop fixed.
@@ -132,7 +135,7 @@ def windows(sweeps, study=COST):
         measured = {d: costs(d) for d in drivers[2:]}
         for control, driver in comparisons:
             changes = [value / ref - 1 for value, ref in zip(measured[driver], measured[control], strict=True)]
-            if study == COMBINED:
+            if study in (COMBINED, TOKENS):
                 print(control, end=" ")
             print(driver, metric, sum(d < 0 for d in changes), f"{median(changes):+.2%}",
                   f"{min(changes):+.2%}", f"{max(changes):+.2%}")
@@ -145,6 +148,7 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--tokens", action="store_true", help="compare deferred checks with Lead Fast")
     study.add_argument("--carry", action="store_true", help="compare suffix prices with Lead Fast")
     study.add_argument("--combined", action="store_true", help="compare planners and token loops")
     study.add_argument("--emission", action="store_true", help="compare leading literals in token loops")
@@ -167,6 +171,8 @@ def main():
         drivers = COMBINED_DRIVERS
     if args.carry:
         drivers = CARRY_DRIVERS
+    if args.tokens:
+        drivers = TOKEN_DRIVERS
     if args.emission:
         drivers = EMISSION_DRIVERS
     if args.recovery:
@@ -198,6 +204,8 @@ def main():
             matrix = COMBINED
         if args.carry:
             matrix = CARRY
+        if args.tokens:
+            matrix = TOKENS
         if args.emission:
             matrix = EMISSION
         if args.recovery:

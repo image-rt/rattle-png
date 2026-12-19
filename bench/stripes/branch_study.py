@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from cost_study import DIMS, read
-from measure_team import CARRY_DRIVERS, COMBINED_DRIVERS, PHOTOS, command, run
+from measure_team import TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, PHOTOS, command, run
 
 PERIOD = 1009
 CYCLE_PERIOD = 100003
@@ -35,8 +35,8 @@ def sample_counts(lines):
     return [sum(counts.values()), *(counts[s] for s in SYMBOLS)]
 
 
-def cycle_report(rows):
-    samples = {(i, d): Counter() for i in (1, 2) for d in CARRY_DRIVERS}
+def cycle_report(rows, drivers=CARRY_DRIVERS):
+    samples = {(i, d): Counter() for i in (1, 2) for d in drivers}
     for row in rows:
         key = int(row["pass"]), row["driver"]
         name, n = row["symbol"], int(row["samples"])
@@ -47,17 +47,17 @@ def cycle_report(rows):
     if not all(c[SYMBOLS[0]] for c in samples.values()):
         raise ValueError("missing reverse planner cycle samples")
     print("driver samples add_up share hurry follow")
-    for driver in CARRY_DRIVERS:
+    for driver in drivers:
         counts = samples[1, driver] + samples[2, driver]
         total = sum(counts.values())
         planner, fast, tail = (counts[s] for s in SYMBOLS)
         print(driver, total, planner, f"{planner/total:.2%}", fast, tail)
 
 
-def measure(folder, photos, carry=False):
+def measure(folder, photos, cycle_drivers=None):
     builds, event, period = COMBINED_DRIVERS, "branch-misses:u", PERIOD
-    if carry:
-        builds, event, period = CARRY_DRIVERS, "cycles:u", CYCLE_PERIOD
+    if cycle_drivers:
+        builds, event, period = cycle_drivers, "cycles:u", CYCLE_PERIOD
     path = folder / "frames"
     frames = [(name, raw) for group, name, dims, raw in run.cases(False, photos)
               if group == "photos" and dims == DIMS]
@@ -69,7 +69,7 @@ def measure(folder, photos, carry=False):
                 out.write(raw)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     fields = ["pass", "driver", "period", "frames"]
-    if carry:
+    if cycle_drivers:
         writer.writerow([*fields, "symbol", "samples"])
     else:
         writer.writerow([*fields, "samples", "add_up", "hurry", "follow"])
@@ -85,7 +85,7 @@ def measure(folder, photos, carry=False):
             if result.stderr.splitlines().count(b"ready") != FRAMES:
                 raise RuntimeError((driver, result.stderr[-500:]))
             lines = subprocess.check_output(["perf", "script", "-i", data, "-F", "ip,sym"], text=True)
-            if carry:
+            if cycle_drivers:
                 counts = symbol_counts(lines.splitlines())
                 if not counts[SYMBOLS[0]]:
                     raise ValueError("missing reverse planner cycle samples")
@@ -100,13 +100,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--photos", type=Path)
-    mode.add_argument("--report", help="summarize both passes of a carry cycle profile")
-    parser.add_argument("--carry", action="store_true", help="profile cycles by symbol for suffix variants")
+    mode.add_argument("--report", help="summarize both passes of a cycle profile")
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--carry", action="store_const", dest="drivers", const=CARRY_DRIVERS,
+                       help="profile cycles by symbol for suffix variants")
+    study.add_argument("--tokens", action="store_const", dest="drivers", const=TOKEN_DRIVERS,
+                       help="profile cycles by symbol for token checks")
     args = parser.parse_args()
     if args.report:
-        if not args.carry:
-            parser.error("--report requires --carry")
-        cycle_report(read(args.report))
+        if not args.drivers:
+            parser.error("--report requires --carry or --tokens")
+        cycle_report(read(args.report), args.drivers)
     else:
         with tempfile.TemporaryDirectory() as tmp:
-            measure(Path(tmp), args.photos, args.carry)
+            measure(Path(tmp), args.photos, args.drivers)

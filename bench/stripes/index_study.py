@@ -10,7 +10,7 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    CARRY_DRIVERS, COMBINED_DRIVERS, DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
+    TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
     RECOVERY_DRIVERS, SHORTEN_DRIVERS, SHIFT_BUILDS, SHIFT_IDENTICAL, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
 )
 from series import invoke, run
@@ -116,6 +116,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tokens", action="store_true", help="compare deferred checks with Lead Fast")
     mode.add_argument("--carry", action="store_true", help="compare suffix prices with Lead Fast")
     mode.add_argument("--combined", action="store_true", help="check all planner and token loop pairs")
     mode.add_argument("--emission", action="store_true", help="require identical PNGs across token loops")
@@ -130,7 +131,9 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
-    if args.carry:
+    if args.tokens:
+        variants = [(d, 8) for d in TOKEN_DRIVERS]
+    elif args.carry:
         variants = [(d, 8) for d in CARRY_DRIVERS]
     elif args.combined:
         variants = [(d, 8) for d in COMBINED_DRIVERS]
