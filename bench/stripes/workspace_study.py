@@ -9,9 +9,8 @@ from statistics import mean, median
 import sys
 import tempfile
 
-from compare import order
 from history_study import images
-from measure_team import WORKER_BINARIES
+from measure_team import WORKER_BINARIES, order
 from series import invoke, run
 from team_report import read
 
