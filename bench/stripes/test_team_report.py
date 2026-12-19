@@ -3,7 +3,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from measure_team import AFFINITY, BALANCED, BUDGET, KEYS, MEMORY, PHOTOS, STANDARD
+from measure_team import AFFINITY, BALANCED, BUDGET, INPLACE, KEYS, MEMORY, PHOTOS, STANDARD
 from team_report import summarize
 
 
@@ -66,6 +66,14 @@ class Report(unittest.TestCase):
             rows[-1]["output_sha256"] = "changed"
             with self.assertRaisesRegex(ValueError, "changed output"):
                 summarize(rows)
+
+    def test_inplace_must_match_out_of_place_bytes(self):
+        rows = list(fixtures(INPLACE))
+        for row in rows:
+            if row["driver"] == "inplace-residual20":
+                row["output_sha256"] = "different"
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "changed output"):
+            summarize(rows)
 
     def test_budget_pairs_specific_worker_counts(self):
         rows = list(fixtures(BUDGET))

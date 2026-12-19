@@ -30,6 +30,10 @@ KEYS = {"keys": WARM[:2] + [
 BUDGET = {"budget": WARM[:2] + [
     ("recycle-compact", 7), ("recycle-balanced", 6), ("recycle-residual", 6)
 ]}
+INPLACE = {"inplace": WARM[:2] + [
+    (f"{policy}-{profile}", n) for n in (6, 7)
+    for profile in ("residual", "residual20") for policy in ("recycle", "inplace")
+]}
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
 MASKS = {"cpu0-15": range(16), "cpu0-7": range(8), "cpu8-15": range(8, 16),
@@ -42,7 +46,7 @@ PHOTOS = {f"kodim{i:02}" for i in range(1, 25)}
 
 
 def binary(driver):
-    return driver.replace("recycle-", "stripes-")
+    return driver.replace("recycle-", "stripes-").replace("inplace-", "stripes-")
 
 
 def prepare(folder, photos, variants):
@@ -103,7 +107,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
                     arg = n if name_of_binary.startswith("stripes-") else 6
                     if mode != "cold":
                         calls = invoke(name_of_binary, dims, arg, batch, len(sequence),
-                                       recycle=driver.startswith("recycle-"))
+                                       recycle=driver.startswith("recycle-"),
+                                       inplace=driver.startswith("inplace-"))
                     else:
                         calls = (run.invoke(driver, "encode", dims, arg, folder / name)
                                  for name in names)
@@ -121,6 +126,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--inplace", action="store_const", const=INPLACE, dest="variants",
+                       help="compare in-place filtering and separate scratch at two token limits")
     study.add_argument("--budget", action="store_const", const=BUDGET, dest="variants",
                        help="pair the three candidate encoders under 8 MiB")
     study.add_argument("--affinity", action="store_const", const=AFFINITY, dest="variants",
