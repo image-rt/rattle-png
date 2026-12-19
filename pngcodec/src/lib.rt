@@ -41,6 +41,7 @@ fn limits()
     assert!(layout(0xffffffff, 1, 3).is_none());
 }
 
+mod frame;
 mod write;
 pub use write::encode;
 

@@ -1,15 +1,5 @@
 use crate::layout;
 
-fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8])
-    requires { length data.now < 2147483648 }
-{
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(tag);
-    out.extend_from_slice(data);
-    let crc = png::crc32(png::crc32(0, tag), data);
-    out.extend_from_slice(&crc.to_be_bytes());
-}
-
 /// Encode tightly packed RGB8 or straight RGBA8. One filter for the entire image.
 pub fn encode(width: u32, height: u32, channels: u8, pixels: &[u8], filter: u8, level: u8) -> Option<Vec<u8>> {
     let (row, size) = layout(width, height, channels)?;
@@ -36,17 +26,7 @@ pub fn encode(width: u32, height: u32, channels: u8, pixels: &[u8], filter: u8, 
     }
     let mut z = Vec::zeroed(zip::compress_bound(size));
     let used = zip::compress(&filtered, level, &mut z);
-    let mut out = Vec::new();
-    out.extend_from_slice(&png::SIGNATURE);
-    let mut header = [0u8; 13];
-    header[..4].copy_from_slice(&width.to_be_bytes());
-    header[4..8].copy_from_slice(&height.to_be_bytes());
-    header[8] = 8;
-    header[9] = if channels == 3 { 2 } else { 6 };
-    chunk(&mut out, b"IHDR", &header);
-    chunk(&mut out, b"IDAT", &z[..used]);
-    chunk(&mut out, b"IEND", b"");
-    Some(out)
+    Some(crate::frame::wrap(width, height, channels, &z[..used]))
 }
 
 #[test]
