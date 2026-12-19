@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run
 from test_png import scanlines
 
-POLICIES = ("literals", "sampled", "sparse")
+from build import POLICIES
 
 
 class Photo(unittest.TestCase):

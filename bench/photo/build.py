@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import tempfile
 
+POLICIES = ("literals", "sampled", "sparse", "plain", "dense", "quick")
+
 ROOT = Path(__file__).resolve().parents[2]
 RATTLE = ROOT.parent / "rattle"
 REV = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
@@ -50,7 +52,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="photo_") as tmp:
         root = Path(tmp).relative_to(ROOT)
         drivers = {"rattle-png": Path("bench/driver")}
-        for name, policy in [("literals", 0), ("sampled", 1), ("sparse", 2)]:
+        for policy, name in enumerate(POLICIES):
             folder = root / name
             folder.mkdir()
             prepare(folder, policy)

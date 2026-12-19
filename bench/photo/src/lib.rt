@@ -6,10 +6,10 @@ use blocks::{Blocks, store};
 ghost { from Rattle.common.specs.Claims use Deflated, Deflates, deflate_bound };
 
 /// Control with no match search. Keep the regular adaptive block writer.
-fn literals(data: &[u8], out: &mut [u8]) -> usize
+fn literals(data: &[u8], out: &mut [u8], apart: usize) -> usize
     ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
 {
-    let mut blocks = Blocks::new(data, out, 32768, 1024, false, false);
+    let mut blocks = Blocks::new(data, out, 32768, apart, false, false);
     let mut at = 0;
     'ranges: while at < data.len() {
         let count = (data.len() - at).min(1024);
@@ -25,9 +25,12 @@ pub fn deflate(data: &[u8], out: &mut [u8], policy: u8) -> usize
     ensures { Deflated data.now out.new result }
 {
     let size = match policy {
-        0 => literals(data, out),
-        1 => pairs(data, out, false),
-        _ => pairs(data, out, true),
+        0 => literals(data, out, 1024),
+        1 => pairs(data, out, false, 1024),
+        2 => pairs(data, out, true, 1024),
+        3 => literals(data, out, usize::MAX),
+        4 => pairs(data, out, false, usize::MAX),
+        _ => pairs(data, out, true, usize::MAX),
     };
     if size <= data.len() + 5 * (data.len() / 65535 + 1) {
         return size;
@@ -51,11 +54,11 @@ fn probe(data: &[u8], at: usize, heads: &mut [u32], sparse: bool) -> usize
 }
 
 #[inline(always)]
-fn pairs(data: &[u8], out: &mut [u8], sparse: bool) -> usize
+fn pairs(data: &[u8], out: &mut [u8], sparse: bool, apart: usize) -> usize
     ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
 {
     let mut heads = Vec::zeroed(16384);
-    let mut blocks = Blocks::new(data, out, 32768, 1024, false, false);
+    let mut blocks = Blocks::new(data, out, 32768, apart, false, false);
     let mut at = 0;
     'ranges: while data.len() - at >= 8 {
         let stop = at + (data.len() - at - 7).min(1024);
