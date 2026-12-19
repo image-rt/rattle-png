@@ -41,13 +41,13 @@ def prepare(folder, wide=False):
         build.write_text(text.replace('"@rattle//examples/zlib/blocks"', f'"//{folder}/blocks"'))
 
 
-def expand_search(folder, tokens=24):
+def expand_search(folder, tokens=24, bits=16):
     """Trade some of the compact driver's memory savings for fewer hash collisions."""
     src = folder / "deflate/src"
     for file, marker, replacement, count in (
         ("lib.rt", "let waiting = 14 * STRETCH;", f"let waiting = {tokens - 2} * STRETCH;", 2),
         ("lib.rt", "16 Ki-token budget", f"{tokens} Ki-token budget", 2),
-        ("links.rt", "_ => (15, 1 << 15),", "_ => (16, 1 << 16),", 1),
+        ("links.rt", "_ => (15, 1 << 15),", f"_ => ({bits}, 1 << {bits}),", 1),
     ):
         path = src / file
         source = path.read_text()
@@ -282,8 +282,8 @@ def main():
                       help="sample Paeth residuals with a 20 Ki-token queue")
     mode.add_argument("--handoff", action="store_true",
                       help="compare a completion barrier and alternating result slots")
-    mode.add_argument("--layout", choices=("shared", "fused", "packed"),
-                      help="reuse wide offsets, fuse costs with steps, or combine both")
+    mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex"),
+                      help="reuse offsets, pack costs and optionally retain 15-bit hashes")
     mode.add_argument("--suffix", choices=("ordered", "dual", "pair", "guards"),
                       help="compare paired suffix costs and vectorized cover checks")
     mode.add_argument("--cost", choices=("literal", "batch", "quads"),
@@ -331,7 +331,8 @@ def main():
         if compact:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "compact.patch"], check=True)
             if balanced:
-                expand_search(folder, 20 if args.residual20 or history else 24)
+                expand_search(folder, 20 if args.residual20 or history else 24,
+                              bits=15 if args.layout == "smallindex" else 16)
             if args.short or sampled:
                 select_keys(folder, sampled, majority)
         driver = folder / "driver"
@@ -400,7 +401,8 @@ def main():
                             HERE / "cost" / f"{args.cost}.patch"], check=True)
             binary = "stripes-" + args.cost
         if args.layout:
-            patches = ("fused", "shared") if args.layout == "packed" else (args.layout,)
+            both = args.layout in ("packed", "smallindex")
+            patches = ("fused", "shared") if both else (args.layout,)
             for patch in patches:
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{patch}.patch"], check=True)
@@ -429,7 +431,7 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
-            if args.layout in ("fused", "packed"):
+            if args.layout in ("fused", "packed", "smallindex"):
                 check_loop_bound(folder, bazel, flags, "fused")
             if args.cost == "batch" or args.suffix in ("ordered", "dual", "pair"):
                 check_loop_bound(folder, bazel, flags, "pair" if args.suffix else "batch")

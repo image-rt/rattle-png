@@ -78,9 +78,12 @@ def loop_study(names):
 COST = {"cost": loop_study(COST_BINARIES)}
 SUFFIX = {"suffix": loop_study(SUFFIX_BINARIES)}
 LAYOUT = {"layout": loop_study(LAYOUT_BINARIES)}
+INDEX = {"index": WARM[:2] + [
+    (f"inplace-{variant}", n) for n in (7, 8) for variant in ("handoff-free", "packed", "smallindex")
+]}
 CPU_STUDIES = {"workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
                "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
-               "layout": LAYOUT}
+               "layout": LAYOUT, "index": INDEX}
 WORKER_BINARIES = ("stripes-workspace", "stripes-reserved", "stripes-direct", "stripes-lean")
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
@@ -113,7 +116,7 @@ def placement(driver, trial):
 
 
 def command(name):
-    if name in LOOP_BINARIES:
+    if name in LOOP_BINARIES or name == "stripes-smallindex":
         return name, (PROTOCOLS["handoff"],)
     for protocol, code in PROTOCOLS.items():
         if name.startswith(f"stripes-{protocol}-"):
@@ -213,6 +216,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--index", action="store_const", const=INDEX, dest="variants",
+                       help="compare 15- and 16-bit hash tables with seven or eight workers")
     study.add_argument("--layout", action="store_const", const=LAYOUT, dest="variants",
                        help="compare shared offsets and packed token costs")
     study.add_argument("--suffix", action="store_const", const=SUFFIX, dest="variants",

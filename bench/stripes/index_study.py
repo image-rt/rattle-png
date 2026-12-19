@@ -1,0 +1,97 @@
+"""Measure index size tradeoffs on the full corpus and alternating input sequences."""
+import argparse
+from collections import defaultdict
+import csv
+from pathlib import Path
+import sys
+import tempfile
+
+from history_study import images
+from measure_team import INDEX, binary, command
+from series import invoke, run
+from team_report import read
+from workspace_study import LONG, SYNTHETIC, batches
+
+VARIANTS = [(command(binary(d))[0], n) for d, n in INDEX["index"][2:]]
+REFERENCE = Path(__file__).resolve().parents[1] / "results/lanes-sizes.csv"
+
+
+def measure(folder, grouped, writer):
+    batch, out = folder / "batch", folder / "out.png"
+    checked = set()
+    writer.writerow(["group", "image", "position", "input_sha256", "driver", "workers",
+                     "output_sha256", "bytes", "peak_kib"])
+    for group, dims, frames in batches(grouped, extended=True):
+        batch.write_bytes(b"".join(raw for _, raw in frames))
+        hashes = [run.digest(raw) for _, raw in frames]
+        for driver, n in VARIANTS:
+            calls = invoke(driver, dims, n, batch, len(frames), 1, inplace=True)
+            for i, ((name, raw), (png, _, _, peak)) in enumerate(zip(frames, calls, strict=True)):
+                digest = run.digest(png)
+                key = dims, hashes[i], digest
+                if key not in checked:
+                    out.write_bytes(png)
+                    if run.invoke("image-png", "decode", dims, 6, out)[0] != raw:
+                        raise ValueError((driver, n, name, "changed pixels"))
+                    checked.add(key)
+                writer.writerow([group, name, i, hashes[i], driver, n, digest, len(png), peak])
+
+
+def report(rows, reference):
+    fixed = {(r["group"], r["image"]): r for r in reference if r["policy"] == "fixed"}
+    frames, seen, outputs = {}, defaultdict(set), {}
+    peaks, sizes = defaultdict(int), defaultdict(dict)
+    for r in rows:
+        group, image = r["group"], r["image"]
+        source = r["input_sha256"]
+        variant = driver, n = r["driver"], int(r["workers"])
+        sample = group, source, int(r["position"])
+        size, peak = int(r["bytes"]), int(r["peak_kib"])
+        if min(size, peak) <= 0 or sample in seen[variant] or sample[-1] < 0:
+            raise ValueError("invalid or duplicate measurement")
+        seen[variant].add(sample)
+        if frames.setdefault(sample, image) != image:
+            raise ValueError("changed frame")
+        output = r["output_sha256"], size
+        key = source, n, driver == "stripes-smallindex"
+        if outputs.setdefault(key, output) != output:
+            raise ValueError("changed PNG for the same index and stripe count")
+        peaks[variant] = max(peaks[variant], peak)
+        if group in SYNTHETIC | LONG:
+            continue
+        item = group, image
+        ref = fixed[item]
+        if ref["input_sha256"] != source:
+            raise ValueError("changed input")
+        if n == 7 and driver != "stripes-smallindex" and output != (ref["output_sha256"], int(ref["bytes"])):
+            raise ValueError("changed fixed PNG")
+        sizes[variant][item] = size
+    if (set(seen) != set(VARIANTS) or not fixed or not (SYNTHETIC | LONG) <= {k[0] for k in frames}
+            or any(seen[v] != frames.keys() or sizes[v].keys() != fixed.keys() for v in VARIANTS)):
+        raise ValueError("incomplete measurements")
+    print("driver workers peak_KiB within_1% aggregate_growth exceptions")
+    for v in VARIANTS:
+        original = sum(int(r["original"]) for r in fixed.values())
+        bad = [k[1] for k, size in sizes[v].items() if 100 * size > 101 * int(fixed[k]["original"])]
+        print(*v, peaks[v], len(fixed) - len(bad), f"{sum(sizes[v].values()) / original - 1:+.3%}", *bad)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report")
+    for name in ("photos", "extra", "unseen"):
+        parser.add_argument("--" + name, type=Path)
+    args = parser.parse_args()
+    if args.report:
+        return report(read(args.report), read(str(REFERENCE)))
+    if not all((args.photos, args.extra, args.unseen)):
+        parser.error("supply all three image directories")
+    grouped = defaultdict(list)
+    for group, name, dims, raw in images(args.photos, args.extra, args.unseen):
+        grouped[group, dims].append((name, raw))
+    with tempfile.TemporaryDirectory() as tmp:
+        measure(Path(tmp), grouped, csv.writer(sys.stdout, lineterminator="\n"))
+
+
+if __name__ == "__main__":
+    main()

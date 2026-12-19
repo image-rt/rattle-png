@@ -39,7 +39,7 @@ def summarize(rows):
         if inputs.setdefault(name, source) != source:
             raise ValueError("changed input")
         identity = binary(driver).replace("stripes-guarded-", "stripes-")
-        if ((driver, n) in PLACED or identity in LOOP_BINARIES
+        if ((driver, n) in PLACED or driver == "inplace-handoff-free" or identity in LOOP_BINARIES
                 or identity == "stripes-fixed" or identity.startswith(WORKER_BINARIES)):
             identity = "stripes-majority4"
         key = name, identity if identity.startswith("stripes-") else "serial", n
@@ -87,7 +87,8 @@ def summarize(rows):
                         times[r["image"]].append(int(r["ns"]))
                         sizes[r["image"]] = int(r["bytes"])
             if cpu:
-                cpu_rows.append((driver, mean(map(median, cpu.values())), median(rss)))
+                label = f"{driver} ({n})" if sum(d == driver for d, _ in drivers) > 1 else driver
+                cpu_rows.append((label, mean(map(median, cpu.values())), median(rss)))
             typical = {name: median(vals) for name, vals in times.items()}
             ns = mean(typical.values())
             values = sorted(x for vals in times.values() for x in vals)
