@@ -20,3 +20,4 @@ pub use predict::{paeth, predict};
 
 mod rows;
 pub use rows::{filter_row, unfilter_row};
+mod wide;

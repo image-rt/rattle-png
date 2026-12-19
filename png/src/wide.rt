@@ -1,0 +1,49 @@
+//! Paeth filtering uses the original left bytes, so all lanes are independent.
+use core::simd::prelude::{Select, SimdOrd, SimdPartialOrd, u8x16};
+
+ghost { from native.List use get_or };
+ghost { from Rattle.png.specs.Predict use paeth };
+
+#[inline(always)]
+fn predictors(left: u8x16, above: u8x16, corner: u8x16) -> u8x16
+    ensures {
+        (j : ℕ) → j < 16 →
+        get_or result j 0 ≡ paeth (get_or left j 0) (get_or above j 0) (get_or corner j 0)
+    }
+{
+    let a = left.cast::<u16>();
+    let b = above.cast::<u16>();
+    let c = corner.cast::<u16>();
+    let lo = a.simd_min(b);
+    let hi = a.simd_max(b);
+    let sum = a + b;
+    let triple = c + c + c;
+    let rest = triple.simd_ge(sum + hi).select(lo, c);
+    triple.simd_le(sum + lo).select(hi, rest).cast::<u8>()
+}
+
+ghost { use Rattle.png.specs.Rows as model };
+
+#[inline(always)]
+fn load(row: &[u8], i: usize) -> u8x16
+    requires { i + 16 ≤ length row.now }
+    ensures { result ≡ take 16 (drop i row.now) }
+{
+    u8x16::from_slice(row.split_at(i).1.split_at(16).0)
+}
+
+#[inline(always)]
+pub(crate) fn batch(i: usize, stride: usize, prev: &[u8], raw: &[u8], coded: &mut [u8])
+    requires {
+        (stride ≤ i) × (i + 16 ≤ length raw.now) × (length prev.now ≡ length raw.now)
+        × (length coded.old ≡ length raw.now) × model.relates 4 stride prev.now raw.now coded.old i
+    }
+    ensures { model.relates 4 stride prev.now raw.now coded.new (i + 16) }
+{
+    let left = load(raw, i - stride);
+    let above = load(prev, i);
+    let corner = load(prev, i - stride);
+    let p = predictors(left, above, corner);
+    let residuals = load(raw, i) - p;
+    *core::slice::chunk_at_mut(coded, i) = residuals.to_array();
+}

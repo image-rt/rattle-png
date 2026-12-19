@@ -16,6 +16,11 @@ pub fn filter_row(f: u8, stride: usize, prev: &[u8], raw: &[u8], coded: &mut [u8
 {
     let mut i = 0;
     while i < raw.len() {
+        if f == 4 && i >= stride && raw.len() - i >= 16 {
+            crate::wide::batch(i, stride, prev, raw, coded);
+            i += 16;
+            continue;
+        }
         let p = predict(f, left(raw, i, stride), prev[i], left(prev, i, stride));
         coded[i] = raw[i].wrapping_sub(p);
         i += 1;

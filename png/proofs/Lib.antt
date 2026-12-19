@@ -2,6 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Slicing
+from Rattle.png.crate.needs use wide-predictors-returns-goal, wide-batch-returns-goal
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with, lanes
+from native.List use get_or, get_or-map_same, length-zip_with, lengths
+from RattleGenerated.Prelude use List, length, ◌≤◌, ◌-◌
+from std.List use zip_with
 from Rattle.png.crate.proofs.Slicing use lookup, eight, word, combine, distribute
 from Rattle.png.crate.needs use
   crc-table-loop-i-preserved-goal, crc-update-returns-goal, crc-crc32-large-requires-goal,
@@ -11,7 +16,7 @@ from RattleGenerated.Prelude use bit_xor, ◌%◌, ◌/◌, ◌+◌
 from Prim.Native.Nat use suc
 from std.Path use ap, ap₂, sym, ◌∙◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
-from Rattle.png.crate.needs use rows-filter_row-loop-i-preserved-goal, rows-unfilter_row-loop-i-preserved-goal, rows-left-returns-goal
+from Rattle.png.crate.needs use rows-filter_row-loop-i-preserved-2-goal, rows-unfilter_row-loop-i-preserved-goal, rows-left-returns-goal
 from RattleGenerated.Prelude use inl, inr, ℕ, ◌<◌, ◌≡◌, ◌⊎◌
 from native.List use get_elem?-eq-get_or, elements
 
@@ -21,8 +26,8 @@ rows-left-returns known = elim known.if-i-stride.branch [
   | inr after ↦ grind (get_elem?-eq-get_or known.args.row.now 0)
 ]
 
-pub rows-filter_row-loop-i-preserved {𝓁} : rows-filter_row-loop-i-preserved-goal {𝓁}
-rows-filter_row-loop-i-preserved known =
+pub rows-filter_row-loop-i-preserved-2 {𝓁} : rows-filter_row-loop-i-preserved-2-goal {𝓁}
+rows-filter_row-loop-i-preserved-2 known =
   (grind, λ j bound.
     let i = known.loop-i.i in
     let split : (j < i) ⊎ (j ≡ i) = omega known.i.is in
@@ -102,3 +107,26 @@ crc-block-returns k =
   let moved = ap delay first ∙ distribute _ _ _ _ in
   ap₂ bit_xor (low ∙ sym moved) k.four-high.ensures.value
     ∙ sym (combine u k.args.e k.args.f k.args.g k.args.h)
+
+lane : {A : Type 0} (f : ℕ → ℕ → A) (a b : List ℕ) (i : ℕ) (z : A)
+  → i < length a → i < length b
+  → get_or (zip_with f a b) i z ≡ f (get_or a i 0) (get_or b i 0)
+lane f a b i z = get_or-zip_with f a b i 0 0 z
+
+pub wide-predictors-returns {𝓁} : wide-predictors-returns-goal {𝓁}
+wide-predictors-returns k j bound =
+  grind (lanes, get_or-map_same, lane, length-zip_with,
+         k.ranges.left-lanes j bound, k.ranges.above-lanes j bound, k.ranges.corner-lanes j bound)
+
+pub wide-batch-returns {𝓁} : wide-batch-returns-goal {𝓁}
+wide-batch-returns k j bound =
+  let i = k.args.i in
+  let split : (j < i) ⊎ (i ≤ j) = omega in
+  let written = k.chunk_at_mut.ensures.after grind in
+  elim split [
+    inl before ↦ grind (elements, lengths, written, k.requires.4 j before)
+    | inr inside ↦
+      let pos : j - i < 16 = omega bound in
+      grind (elements, lengths, lane, written, k.load.range-lanes (j - i) pos,
+             k.predictors-p.range-lanes (j - i) pos, k.predictors-p.ensures.value (j - i) pos)
+  ]
