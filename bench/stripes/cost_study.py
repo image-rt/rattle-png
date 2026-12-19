@@ -13,9 +13,10 @@ import sys
 import tempfile
 
 from measure_team import (
-    COST, COST_BINARIES, DISPATCH, LAYOUT, LAYOUT_BINARIES, PHOTOS, POOLS, PROBES, PROBE_BINARIES,
-    RECOVERY, RECOVERY_DRIVERS, SHIFTS, SHORTEN_DRIVERS, SHORTENING, SUFFIX, SUFFIX_BINARIES,
-    command, order, run,
+    COST, COST_BINARIES, DISPATCH, EMISSION, EMISSION_DRIVERS, LAYOUT, LAYOUT_BINARIES, PHOTOS,
+    POOLS, PROBES, PROBE_BINARIES,
+    RECOVERY, RECOVERY_DRIVERS, SHIFT_GROUPS, SHIFTS, SHORTEN_DRIVERS, SHORTENING,
+    SUFFIX, SUFFIX_BINARIES, command, order, run,
 )
 from team_report import p95, pool, read, summarize
 
@@ -56,7 +57,7 @@ def measure(folder, photos, rounds, drivers=DRIVERS, events=EVENTS):
     group_spec = "{" + ",".join(k + ":u" for k in events) + "}"
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "driver", "frames", *events])
-    shift = drivers in (SHORTEN_DRIVERS, RECOVERY_DRIVERS)
+    shift = drivers in SHIFT_GROUPS
     workers = 8 if shift or drivers in (STABLE_DRIVERS, PROBE_BINARIES) else 7
     for i in range(rounds):
         for driver in order(drivers, i):
@@ -133,6 +134,7 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--emission", action="store_true", help="compare leading literals in token loops")
     study.add_argument("--recovery", action="store_true", help="compare four-position cover checks")
     study.add_argument("--shortening", action="store_true", help="compare wide match alternatives")
     study.add_argument("--pools", action="store_true", help="compare rotations with CPU sets")
@@ -148,6 +150,8 @@ def main():
     if args.rounds < 1:
         parser.error("need positive rounds")
     drivers = LAYOUT_DRIVERS if args.layout else SUFFIX_DRIVERS if args.suffix else DRIVERS
+    if args.emission:
+        drivers = EMISSION_DRIVERS
     if args.recovery:
         drivers = RECOVERY_DRIVERS
     if args.shortening:
@@ -173,6 +177,8 @@ def main():
             matrix = SHIFTS if args.shifts else PROBES
         if args.dispatch:
             matrix = DISPATCH
+        if args.emission:
+            matrix = EMISSION
         if args.recovery:
             matrix = RECOVERY
         if args.shortening:
