@@ -26,3 +26,18 @@ pairs = record {
       × (now.stop + 4 ≤ now.at + now.blocks.room);
   steps-measure = λ now. now.stop - now.at;
 }
+
+abbrev pub phased : given.phased-given
+phased = record {
+  ranges = λ now.
+      (now.blocks.input ≡ now.data.now) × (now.blocks.last ≡ now.out.old)
+      × (now.blocks.capacity ≡ 32768) × (now.blocks.at ≡ now.at)
+      × (now.at ≤ length now.data.now) × (length now.heads ≡ 16384);
+  ranges-measure = λ now. length now.data - now.at;
+  steps = λ now.
+      (now.blocks.input ≡ now.data.now) × (now.blocks.last ≡ now.out.old)
+      × (now.blocks.capacity ≡ 32768) × (now.blocks.at ≡ now.at)
+      × (now.at ≤ length now.data.now) × (length now.heads ≡ 16384)
+      × (now.stop + 4 ≤ now.at + now.blocks.room);
+  steps-measure = λ now. now.stop - now.at;
+}

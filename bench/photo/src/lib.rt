@@ -30,7 +30,8 @@ pub fn deflate(data: &[u8], out: &mut [u8], policy: u8) -> usize
         2 => pairs(data, out, true, 1024),
         3 => literals(data, out, usize::MAX),
         4 => pairs(data, out, false, usize::MAX),
-        _ => pairs(data, out, true, usize::MAX),
+        5 => pairs(data, out, true, usize::MAX),
+        _ => phased(data, out),
     };
     if size <= data.len() + 5 * (data.len() / 65535 + 1) {
         return size;
@@ -81,6 +82,52 @@ fn pairs(data: &[u8], out: &mut [u8], sparse: bool, apart: usize) -> usize
                 at += 8;
             } else {
                 at += 2;
+            }
+        }
+    }
+    blocks.reserve(at, data.len() - at);
+    blocks.literals(at, data.len());
+    blocks.finish()
+}
+
+/// Keep two adjacent keys per group to catch odd scanline offsets. Look at
+/// every position for a short time after a hit, then return to long steps.
+fn phased(data: &[u8], out: &mut [u8]) -> usize
+    ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
+{
+    let mut heads = Vec::zeroed(16384);
+    let mut blocks = Blocks::new(data, out, 32768, usize::MAX, false, false);
+    let (mut at, mut dense) = (0, 0usize);
+    'ranges: while data.len() - at >= 9 {
+        let stop = at + (data.len() - at - 8).min(1024);
+        blocks.reserve(at, 1028);
+        'steps: while at < stop {
+            let first = probe(data, at, &mut heads, true);
+            let second = probe(data, at + 1, &mut heads, true);
+            let skip = (first > 32768) as usize;
+            let distance = if skip == 0 { first } else { second };
+            let pos = at + skip;
+            if distance.wrapping_sub(1) < 32768 && distance <= pos {
+                let len = bytes::extend_match(data, pos, pos - distance, 0, (data.len() - pos).min(258));
+                if len >= 6 {
+                    if skip == 1 {
+                        blocks.literal(data[at]);
+                    }
+                    blocks.repeat(distance, len);
+                    at = pos + len;
+                    dense = 12;
+                    continue;
+                }
+            }
+            blocks.pair(data[at], data[at + 1], 1);
+            if dense == 0 {
+                blocks.pair(data[at + 2], data[at + 3], 1);
+                blocks.pair(data[at + 4], data[at + 5], 1);
+                blocks.pair(data[at + 6], data[at + 7], 1);
+                at += 8;
+            } else {
+                at += 2;
+                dense -= 1;
             }
         }
     }
