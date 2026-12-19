@@ -1,0 +1,163 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# planned.rt portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See ../cost/LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -23,7 +23,7 @@
+ pub(crate) const WINDOW: usize = PART + 65536 + 24;
+
+-/// After the prices a table has what the rest of the part costs from each place, and the step to take there.
+-pub(crate) const COSTS: usize = PRICES + 2;
+-pub(crate) const STEPS: usize = COSTS + PART + 512;
++/// Each settled word holds the suffix cost above its 32-bit token tag.
++/// Leave two cells before the steps for speculative shortened matches.
++pub(crate) const STEPS: usize = PRICES + 2;
+ pub(crate) const TABLE: usize = STEPS + PART + 512;
+
+@@ -59,5 +59,5 @@
+     requires { (i < types.links-PART) × (len < 512) × (less ≤ 2) × (types.planned-TABLE ≤ length table.now) }
+ {
+-    table[COSTS + i + len - less].wrapping_add(table[LENGTHS + len - less])
++    (table[STEPS + i + len - less] & HIGH).wrapping_add(table[LENGTHS + len - less])
+ }
+
+@@ -122,8 +122,7 @@
+         first
+     };
+-    let (rest, mut i) = (table[COSTS + end].wrapping_add(price), whole);
++    let (rest, mut i) = ((table[STEPS + end] & HIGH).wrapping_add(price), whole);
+     'near: while i <= last {
+         let best = table[DOWN + LONGEST + i - end].wrapping_add(rest);
+-        table[COSTS + i] = best & HIGH;
+         table[STEPS + i] = best;
+         i += 1;
+@@ -133,6 +132,5 @@
+     'far: while i > first {
+         i -= 1;
+-        table[COSTS + i] = table[COSTS + i + LONGEST].wrapping_add(step & HIGH);
+-        table[STEPS + i] = step;
++        table[STEPS + i] = (table[STEPS + i + LONGEST] & HIGH).wrapping_add(step);
+     }
+ }
+@@ -158,5 +156,5 @@
+     let limit = if long < 8 { 1u64 << (8 * long) } else { 0 };
+     table
+-        .split_at_mut(COSTS + len)
++        .split_at_mut(STEPS + len)
+         .1
+         .split_at_mut(LONGEST + 1)
+@@ -195,5 +193,5 @@
+                 cover(i - behind, i, i + ahead, price, table);
+                 i -= behind;
+-                (held, rest) = (0, table[COSTS + i]);
++                (held, rest) = (0, table[STEPS + i] & HIGH);
+                 continue;
+             }
+@@ -212,8 +210,6 @@
+         }
+         best = least(best, rest.wrapping_add(table[(bytes & 0xff) as usize]));
+-        let step = best & 0xffff_ffff;
+-        rest = best ^ step;
+-        table[COSTS + i] = rest;
+-        table[STEPS + i] = step;
++        rest = best & HIGH;
++        table[STEPS + i] = best;
+     }
+ }
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -6,5 +6,5 @@
+
+ use crate::links::{Links, PART};
+-use crate::planned::{COSTS, HERE, HIGH, STEPS, cover, least, longest, priced, tag};
++use crate::planned::{HERE, HIGH, STEPS, cover, least, longest, priced, tag};
+ use crate::prices::{CLASSES, DOWN, LENGTHS, SHORTER};
+ use crate::{LONGEST, REACH};
+@@ -273,8 +273,7 @@
+         return cover(first, last, end, price, table);
+     }
+-    let (rest, mut i) = (u64x4::splat(table[COSTS + end].wrapping_add(price)), first);
++    let (rest, mut i) = (u64x4::splat((table[STEPS + end] & HIGH).wrapping_add(price)), first);
+     'fours: loop {
+         let best = four(table, DOWN + LONGEST + i - end) + rest;
+-        *chunk_at_mut(table, COSTS + i) = (best & u64x4::splat(HIGH)).to_array();
+         *chunk_at_mut(table, STEPS + i) = best.to_array();
+         if i + 3 >= last {
+@@ -286,15 +285,16 @@
+
+ /// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
+-/// `costs` starts at most 4 places before, and goes on to the steps.
++/// `costs` starts up to four places earlier. Strip tags from both suffixes
++/// before adding the signed shortening adjustment or comparing costs.
+ #[inline(always)]
+ fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
+     requires prices { (1 ≤ i) × (i ≤ 4) × (types.prices-PRICES ≤ length prices.now) }
+-    requires costs { types.planned-STEPS - types.planned-COSTS + i < length costs.old }
+-{
+-    let step = costs[STEPS - COSTS + i];
++    requires costs { 255 + i < length costs.old }
++{
++    let step = costs[i];
+     let len = (step & 0xff) as usize;
+     let (less, all) = (
+-        prices[SHORTER + len].wrapping_add(costs[len + i - 1]),
+-        costs[len + i],
++        prices[SHORTER + len].wrapping_add(costs[len + i - 1] & HIGH),
++        costs[len + i] & HIGH,
+     );
+     let best = step.wrapping_add(if less.cast_signed() < all.cast_signed() {
+@@ -304,6 +304,5 @@
+     });
+     let best = least(best, rest.wrapping_add(prices[byte as usize]));
+-    costs[STEPS - COSTS + i] = best;
+-    costs[i] = best & HIGH;
++    costs[i] = best;
+     best & HIGH
+ }
+@@ -321,5 +320,5 @@
+ {
+     table
+-        .split_at_mut(COSTS + PART)
++        .split_at_mut(STEPS + PART)
+         .1
+         .split_at_mut(LONGEST + 1)
+@@ -329,20 +328,20 @@
+     'places: while i > 0 {
+         'fours: while i > 4 {
+-            let (prices, costs) = table.split_at_mut(COSTS + i - 5);
+-            if covers(costs[STEPS - COSTS + 4]) {
++            let (prices, costs) = table.split_at_mut(STEPS + i - 5);
++            if covers(costs[4]) {
+                 break;
+             }
+             rest = settle(window[HERE + i - 1], 4, rest, prices, costs);
+-            if covers(costs[STEPS - COSTS + 3]) {
++            if covers(costs[3]) {
+                 i -= 1;
+                 break;
+             }
+             rest = settle(window[HERE + i - 2], 3, rest, prices, costs);
+-            if covers(costs[STEPS - COSTS + 2]) {
++            if covers(costs[2]) {
+                 i -= 2;
+                 break;
+             }
+             rest = settle(window[HERE + i - 3], 2, rest, prices, costs);
+-            if covers(costs[STEPS - COSTS + 1]) {
++            if covers(costs[1]) {
+                 i -= 3;
+                 break;
+@@ -354,5 +353,5 @@
+         let step = table[STEPS + i];
+         if step < COVERS {
+-            let (prices, costs) = table.split_at_mut(COSTS + i - 1);
++            let (prices, costs) = table.split_at_mut(STEPS + i - 1);
+             rest = settle(window[HERE + i], 1, rest, prices, costs);
+             continue;
+@@ -364,5 +363,5 @@
+         cover_fours(i - behind, i, i + ahead, step & 0xffff_ffff_0000, table);
+         i -= behind;
+-        rest = table[COSTS + i];
++        rest = table[STEPS + i] & HIGH;
+     }
+ }

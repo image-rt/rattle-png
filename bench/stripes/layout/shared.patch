@@ -1,0 +1,65 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -371,7 +371,8 @@
+ #[derive(Drop)]
+ pub(crate) struct WidePlan {
+-    nears: [u16; PART],
++    // lay_out fills the near offsets. After measure consumes them, choose
++    // overwrites every slot with a match distance and a long-match bit.
++    offsets: [u16; PART],
+     keys: [u32; PART + 3],
+-    backs: [u16; PART],
+ }
+
+@@ -379,7 +380,6 @@
+     pub(crate) fn new() -> WidePlan {
+         WidePlan {
+-            nears: [0; PART],
++            offsets: [0; PART],
+             keys: [0; PART + 3],
+-            backs: [0; PART],
+         }
+     }
+@@ -393,5 +393,5 @@
+         let (mut i, mut count) = (0, 0);
+         'places: while i < PART {
+-            self.nears[i] = links[i]
++            self.offsets[i] = links[i]
+                 .wrapping_sub((from.wrapping_add(REACH + i) & 0xffff) as u16)
+                 .min(0x7fff);
+@@ -400,5 +400,5 @@
+         i = 0;
+         'samples: while i < PART {
+-            count += (match8(window, HERE + i, HERE - REACH + i + self.nears[i] as usize) + 5) / 8;
++            count += (match8(window, HERE + i, HERE - REACH + i + self.offsets[i] as usize) + 5) / 8;
+             i += 15;
+         }
+@@ -422,5 +422,5 @@
+         let (mut are_long, mut i) = ([0u8; 7 + PART / 8], 0);
+         'bits: while i < PART / 32 {
+-            let backs = u16x32::from_slice(self.backs.split_at(32 * i).1.split_at(32).0);
++            let backs = u16x32::from_slice(self.offsets.split_at(32 * i).1.split_at(32).0);
+             let bits = backs.cast::<i16>().simd_lt(i16x32::splat(0)).to_bitmask();
+             *chunk_at_mut(&mut are_long, 7 + 4 * i) = (bits as u32).to_le_bytes();
+@@ -440,5 +440,5 @@
+             let (at, back, mut price) = (
+                 HERE + i,
+-                (self.backs[i] & 0x7fff) as usize,
++                (self.offsets[i] & 0x7fff) as usize,
+                 table[STEPS + i] ^ LONG,
+             );
+@@ -503,5 +503,5 @@
+         measure(
+             window.split_at(HERE - REACH - 8).1,
+-            &self.nears,
++            &self.offsets,
+             &PICKS,
+             chunk_at_mut(&mut self.keys, 0),
+@@ -512,5 +512,5 @@
+             &PAIRS,
+             chunk_at_mut(table, STEPS),
+-            &mut self.backs,
++            &mut self.offsets,
+         );
+         self.lengthen(window, data, from, depth, links, table);
