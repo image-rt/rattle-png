@@ -1,0 +1,36 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -230,6 +230,17 @@
+     }
+ }
+
++/// Map a group of 16 match flags to the padded byte array. The
++/// prefix allows the backward scan to load a word at the first bit.
++#[inline(always)]
++fn flag_offset(group: usize) -> usize
++    requires { group < types.links-PART / 16 }
++    ensures aligned { 8 * result ≡ 56 + 16 * group }
++    ensures fits { result + 2 ≤ 7 + types.links-PART / 8 }
++{
++    7 + 2 * group
++}
++
+ /// A step of 8 bytes or more has this bit until it is lengthened.
+ const LONG: u64 = 1 << 31;
+
+@@ -419,10 +430,10 @@
+         requires { (types.planned-WINDOW ≤ length window.now) × (types.planned-TABLE ≤ length table.old) }
+     {
+         let (mut are_long, mut i) = ([0u8; 7 + PART / 8], 0);
+-        'bits: while i < PART / 32 {
+-            let backs = u16x32::from_slice(self.offsets.split_at(32 * i).1.split_at(32).0);
+-            let bits = backs.cast::<i16>().simd_lt(i16x32::splat(0)).to_bitmask();
+-            *chunk_at_mut(&mut are_long, 7 + 4 * i) = (bits as u32).to_le_bytes();
++        'bits: while i < PART / 16 {
++            let backs = u16x16::from_slice(self.offsets.split_at(16 * i).1.split_at(16).0);
++            let bits = backs.cast::<i16>().simd_lt(i16x16::splat(0)).to_bitmask();
++            *chunk_at_mut(&mut are_long, flag_offset(i)) = (bits as u16).to_le_bytes();
+             i += 1;
+         }
+         let mut to = PART;

@@ -1,0 +1,38 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -249,6 +249,19 @@
+     u64x4::from_slice(s.split_at(at).1.split_at(4).0)
+ }
+
++/// The first vector includes the current position. For each later
++/// vector, a skipped lane must point into the zero half of MASKS.
++#[inline(always)]
++fn needs_tail(behind: usize) -> bool
++    requires { behind < 16 }
++    ensures inactive {
++        result ≡ false → (less lane : ℕ) → 7 ≤ less → less < 16 → lane < 4
++        → 16 + behind - less + lane < 16
++    }
++{
++    behind >= 4
++}
++
+ /// Gives four places from `i - less` on the match at `i`, if it reaches back to them.
+ #[inline(always)]
+ fn reach_back(i: usize, less: usize, ahead: usize, behind: usize, price: u64x4, table: &mut [u64])
+@@ -460,9 +473,11 @@
+             }
+             let price = u64x4::splat(price);
+             reach_back(i, 3, ahead, behind, price, table);
+-            reach_back(i, 7, ahead, behind, price, table);
+-            reach_back(i, 11, ahead, behind, price, table);
+-            reach_back(i, 15, ahead, behind, price, table);
++            if needs_tail(behind) {
++                reach_back(i, 7, ahead, behind, price, table);
++                reach_back(i, 11, ahead, behind, price, table);
++                reach_back(i, 15, ahead, behind, price, table);
++            }
+             to = i - behind;
+         }
+     }

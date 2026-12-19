@@ -131,7 +131,17 @@ def check_writes(folder, bazel, flags):
 
 def check_loop_bound(folder, bazel, flags, mode, *, deferred=False):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode in ("late", "late-limit", "late-early"):
+    if mode == "flags16":
+        path = folder / "deflate/src/wide_plan.rt"
+        marker, replacement = "7 + 2 * group", "6 + 2 * group"
+        function = "wide_plan-flag_offset"
+        message = "Rejected shifting all long-match flags back one byte"
+    elif mode == "reach4":
+        path = folder / "deflate/src/wide_plan.rt"
+        marker, replacement = "    behind >= 4", "    behind >= 5"
+        function = "wide_plan-needs_tail"
+        message = "Rejected skipping the first active lane four positions back"
+    elif mode in ("late", "late-limit", "late-early"):
         path = folder / "deflate/src/planned.rt"
         function = "planned-hurry"
         cursor = "next" if deferred else "at"
@@ -404,6 +414,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--reach", choices=("flags16", "reach4", "flags16-reach4"),
+                      help="vary long-match flags and masked stores on Single Write")
     mode.add_argument("--writes", choices=("delay", "group", "groupcache", "singlewrite"),
                       help="defer the leading literal and combine token writes on Late Both")
     mode.add_argument("--tokens", choices=("late", "late-limit", "late-early", "late-both"),
@@ -452,6 +464,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.reach:
+            args.writes = "singlewrite"
         if args.writes:
             args.tokens = "late-both"
         if args.carry or args.tokens:
@@ -600,6 +614,11 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "cost" / f"{patch}.patch"], check=True)
             binary = "stripes-" + args.writes
+        if args.reach:
+            for patch in args.reach.split("-"):
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "layout" / f"{patch}.patch"], check=True)
+            binary = "stripes-" + args.reach
         if args.carry:
             subprocess.run(["git", "apply", "--directory", folder,
                             HERE / "layout" / f"{args.carry}.patch"], check=True)
@@ -643,6 +662,9 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.reach:
+                for change in args.reach.split("-"):
+                    check_loop_bound(folder, bazel, flags, change)
             if args.carry == "carry32":
                 check_loop_bound(folder, bazel, flags, "carry32")
             if minimum:
