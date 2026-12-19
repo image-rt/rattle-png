@@ -1,0 +1,132 @@
+use crate::{layout, MAX_FILTERED};
+
+#[derive(Drop)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub channels: u8,
+    pub pixels: Vec<u8>,
+}
+
+fn word(bytes: &[u8]) -> u32
+    requires { 4 ≤ length bytes.now }
+{
+    u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+/// Split a complete chunk, including its CRC. The strict decrease makes a
+/// sequence of zero-length chunks terminate too.
+fn next(src: &[u8]) -> Option<(&[u8], &[u8], &[u8])>
+    ensures { elim result [ None ↦ ⊤ | Some t ↦ length t.2.now < length src.now ] }
+{
+    if src.len() < 12 {
+        return None;
+    }
+    let len = word(src) as usize;
+    if len > 0x7fffffff || len > src.len() - 12 {
+        return None;
+    }
+    let tag = &src[4..8];
+    let data = &src[8..8 + len];
+    if png::crc32(png::crc32(0, tag), data) != word(&src[8 + len..]) {
+        return None;
+    }
+    Some((tag, data, &src[12 + len..]))
+}
+
+// All IDAT payloads form one stream, even if a boundary splits a zlib header.
+fn stream(mut rest: &[u8]) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    loop {
+        let (tag, part, tail) = next(rest)?;
+        if tag == b"IEND" {
+            if !part.is_empty() || !tail.is_empty() || data.is_empty() {
+                return None;
+            }
+            return Some(data);
+        }
+        if tag != b"IDAT" || data.len().checked_add(part.len())? > MAX_FILTERED + (1 << 20) {
+            return None;
+        }
+        data.extend_from_slice(part);
+        rest = tail;
+    }
+}
+
+fn reconstruct(rows: &[u8], row: usize, channels: u8) -> Option<Vec<u8>>
+    requires { (0 < channels) × (row ≤ types.MAX_FILTERED) }
+{
+    let mut pixels = Vec::with_capacity(rows.len());
+    let mut prev = Vec::zeroed(row);
+    let mut line = Vec::zeroed(row);
+    let mut at = 0;
+    while at < rows.len() {
+        let filter = rows[at];
+        if filter > 4 || row >= rows.len() - at {
+            return None;
+        }
+        let end = at + 1 + row;
+        png::unfilter_row(filter, channels as usize, &prev, &rows[at + 1..end], &mut line);
+        pixels.extend_from_slice(&line);
+        std::mem::swap(&mut prev, &mut line);
+        at = end;
+    }
+    Some(pixels)
+}
+
+/// Accept only IHDR, consecutive IDAT chunks and IEND. In particular we
+/// reject tRNS rather than silently dropping transparency on an RGB image.
+pub fn decode(src: &[u8]) -> Option<Image> {
+    if src.len() < 8 || !png::has_signature(src) {
+        return None;
+    }
+    let (tag, header, rest) = next(&src[8..])?;
+    if tag != b"IHDR" || header.len() != 13 || header[8] != 8 ||
+        header[10] != 0 || header[11] != 0 || header[12] != 0 {
+        return None;
+    }
+    let channels = match header[9] {
+        2 => 3,
+        6 => 4,
+        _ => return None,
+    };
+    let width = word(header);
+    let height = word(&header[4..]);
+    let (row, size) = layout(width, height, channels)?;
+    let z = stream(rest)?;
+    let mut rows = Vec::zeroed(size);
+    let Ok(n) = zip::decompress(&z, &mut rows) else { return None };
+    if n != size {
+        return None;
+    }
+    let pixels = reconstruct(&rows, row, channels)?;
+    Some(Image { width, height, channels, pixels })
+}
+
+#[test]
+fn round_trips()
+    panics_only_if { ⊤ }
+{
+    for f in 0..5u8 {
+        let raw = [1, 255, 3, 4, 0, 0, 1, 0, 9, 255, 255, 127];
+        let bytes = crate::encode(2, 2, 3, &raw, f, 6).unwrap();
+        let image = decode(&bytes).unwrap();
+        assert!(image.width == 2 && image.height == 2 && image.channels == 3);
+        assert!(image.pixels.as_slice() == raw.as_slice());
+        let rgba = [255, 0, 0, 0, 2, 4, 6, 127, 0, 0, 0, 255];
+        let bytes = crate::encode(1, 3, 4, &rgba, f, 1).unwrap();
+        let image = decode(&bytes).unwrap();
+        assert!(image.channels == 4 && image.pixels.as_slice() == rgba.as_slice());
+    }
+}
+
+#[test]
+fn rejects_partial_chunks()
+    panics_only_if { ⊤ }
+{
+    assert!(decode(b"").is_none());
+    assert!(decode(&png::SIGNATURE).is_none());
+    assert!(next(b"\0\0\0\0IEND\xaeB\x60\x83").is_none());
+    assert!(next(b"\xff\xff\xff\xffIDAT\0\0\0\0").is_none());
+    assert!(next(b"\0\0\0\x01IDAT\0\0\0\0").is_none());
+}

@@ -43,3 +43,6 @@ fn limits()
 
 mod write;
 pub use write::encode;
+
+mod read;
+pub use read::{decode, Image};

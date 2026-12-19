@@ -2,10 +2,22 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.pngcodec.crate.given {𝓁} as given
-from RattleGenerated.Prelude use length, ◌≡◌, ◌-◌
+from RattleGenerated.Prelude use ⊤, length, ◌≡◌, ◌-◌
 
 abbrev pub write-encode : given.write-encode-given
 write-encode = record {
   loop-at = λ now. (length now.prev ≡ now.row) × (length now.scratch ≡ now.row);
   loop-at-measure = λ now. length now.pixels - now.at;
+}
+
+abbrev pub read-stream : given.read-stream-given
+read-stream = record {
+  loop-tag = λ _. ⊤;
+  loop-tag-measure = λ now. length now.rest;
+}
+
+abbrev pub read-reconstruct : given.read-reconstruct-given
+read-reconstruct = record {
+  loop-at = λ now. (length now.prev ≡ now.row) × (length now.line ≡ now.row);
+  loop-at-measure = λ now. length now.rows - now.at;
 }
