@@ -27,6 +27,12 @@ KEYS = {"keys": WARM[:2] + [
     (driver, n) for n in (6, 7)
     for driver in ("recycle-balanced", "recycle-short", "recycle-residual")
 ]}
+# Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
+# Verify topology with lscpu before interpreting these as cache groups.
+MASKS = {"cpu0-15": range(16), "cpu0-7": range(8), "cpu8-15": range(8, 16),
+         "cpu0-31": range(32)}
+AFFINITY = {mode: WARM[:2] + [("recycle-balanced", 6), ("recycle-residual", 6)]
+            for mode in MASKS}
 FIELDS = ("mode", "driver", "threads", "round", "position", "image", "width", "height",
           "channels", "ns", "base_kib", "peak_kib", "bytes", "input_sha256", "output_sha256")
 PHOTOS = {f"kodim{i:02}" for i in range(1, 25)}
@@ -85,6 +91,10 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
                 for name in sequence:
                     f.write((folder / name).read_bytes())
             for mode in order(list(variants), i):
+                if mode in MASKS:
+                    os.sched_setaffinity(0, MASKS[mode])
+                    if os.sched_getaffinity(0) != set(MASKS[mode]):
+                        raise ValueError(f"could not set {mode}")
                 for driver, n in order(variants[mode], i):
                     name_of_binary = binary(driver)
                     arg = n if name_of_binary.startswith("stripes-") else 6
@@ -108,6 +118,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--affinity", action="store_const", const=AFFINITY, dest="variants",
+                       help="interleave four CPU masks for the six-worker key study")
     study.add_argument("--keys", action="store_const", const=KEYS, dest="variants",
                        help="compare balanced, fixed short and sampled match keys")
     study.add_argument("--balanced", action="store_const", const=BALANCED, dest="variants",
@@ -118,13 +130,20 @@ def main():
     parser.add_argument("--photos", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    allowed = os.sched_getaffinity(0)
+    if args.variants is AFFINITY and not set(range(32)) <= allowed:
+        parser.error("the affinity study requires CPUs 0 through 31")
     if args.rounds < 1 or args.output.exists():
         parser.error("expected positive rounds and a new output path")
     with tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile(
             "w", dir=args.output.parent, newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(FIELDS)
-        measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD)
+        try:
+            measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD)
+        finally:
+            if args.variants is AFFINITY:
+                os.sched_setaffinity(0, allowed)
         f.flush()
         os.link(f.name, args.output)
 
