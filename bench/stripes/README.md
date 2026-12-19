@@ -1251,3 +1251,65 @@ second control to isolate the loop limit and short history changes.
 Each of the seven executables runs in all seven positions in both
 directions over 14 rounds. The last two comparisons measure how
 each change performs when the other one is already present.
+
+## Grouping token writes and symbol counts
+
+Late Both can emit a leading literal and then handle a second
+literal or a match. The new builds keep the two-token reservation,
+the short-history distance check and the original token format.
+All four defer the first store until the ordinary step is confirmed.
+If validation fails, `follow` resumes at the original cursor.
+
+| Build | Change from the previous stage |
+|---|---|
+| [Delay](cost/delay.patch) | Keep both original emission methods and defer the first call. |
+| [Group](cost/group.patch) | Write the optional literal, emit the ordinary token, then count the leading literal. |
+| [Group Cache](cost/groupcache.patch) | Reuse the index in both push helpers instead of rereading the count after each store. This also affects their other callers. |
+| [Single Write](cost/singlewrite.patch) | Starting from Group, use one count update for both token stores and calculate the symbol and distance increment together. |
+
+In Single Write, let `pos` be the old token count and `more` the
+leading literal flag. The first store writes a candidate literal to
+`pos`. The ordinary token goes at `pos + more`, overwriting the
+candidate when `more` is zero. The new count is `pos + 1 + more`.
+Both stores remain within the reservation. The histogram uses
+separate wrapping additions so that two occurrences of the same
+literal count twice.
+
+The Rattle contract for `put_group` specifies both stores. The AnTT
+proof composes the optional literal and ordinary token to establish
+the represented input span and remaining room. The `tally` contract
+checks the symbol and distance increment for a literal or match.
+Negative tests force a gap in the queue, select a match symbol for
+a literal and omit the distance at the shortest legal match length.
+Whole PNG comparisons check the effects of histogram updates on
+subsequent planning and block selection.
+
+With the serial controls and image directories used above, run
+
+```sh
+python3 bench/stripes/build.py --emission lead-fast
+python3 bench/stripes/build.py --tokens late-both
+for mode in delay group groupcache; do
+    python3 bench/stripes/build.py --writes "$mode"
+done
+python3 bench/stripes/build.py --writes singlewrite --check-proof
+python3 bench/stripes/test_writes.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --writes "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --writes "${inputs[@]}" > .work/writes-sizes.csv
+taskset -c 0-15 python3 bench/stripes/branch_study.py --writes --photos /path/to/kodak > .work/writes-profile.csv
+for seed in 8300 8301 8302 8303 8310 8311; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --writes --waits --rounds 32 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/writes-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --writes --rounds 12 \
+    --photos /path/to/kodak > .work/writes-hw.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --writes --memory-ops --rounds 12 \
+    --photos /path/to/kodak > .work/writes-ops.csv
+```
+
+The last command requires the Zen 5 `ls_dispatch` events shown by
+`perf list`. These count operations dispatched to the load/store
+unit. They do not measure bytes transferred to DRAM. See the
+[results](../results/writes.md) for the paired comparisons and a
+replay using only archived data.

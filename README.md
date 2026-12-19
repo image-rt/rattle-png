@@ -329,6 +329,14 @@ Fast were about 0.9% in both studies. Mean latency rose 1.98% in
 112 rounds on the busy host and fell 1.46% in the separate 56-round
 follow-up. All five parallel builds preserved the Shift 8 bytes.
 
+[Grouping token writes and symbol counts](bench/results/writes.md)
+reduced scheduled CPU time against Late Both by 1.57% over 128
+rounds and 1.24% in a separate 64-round follow-up. Single Write
+dispatched **3.33% fewer memory operations** on landscape photos.
+It averaged 0.921 ms in the follow-up, or 12.54× over warmed
+v0.1.0. P95 rose on the busier host and fell in the follow-up.
+Peak memory stayed within two pages across all parallel builds.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
