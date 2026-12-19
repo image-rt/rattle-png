@@ -16,7 +16,8 @@ from measure_team import (
     CARRY, CARRY_DRIVERS, COMBINED, COMBINED_DRIVERS, COST, COST_BINARIES, DISPATCH, EMISSION, EMISSION_DRIVERS,
     LAYOUT, LAYOUT_BINARIES, PHOTOS, POOLS, PROBES, PROBE_BINARIES,
     RECOVERY, RECOVERY_DRIVERS, SHIFT_GROUPS, SHIFTS, SHORTEN_DRIVERS, SHORTENING,
-    REACH, REACH_DRIVERS, WRITES, WRITE_DRIVERS, SUFFIX, SUFFIX_BINARIES, TOKEN_DRIVERS, TOKENS, command, order, run,
+    SETTLE, SETTLE_DRIVERS, REACH, REACH_DRIVERS,
+    WRITES, WRITE_DRIVERS, SUFFIX, SUFFIX_BINARIES, TOKEN_DRIVERS, TOKENS, command, order, run,
 )
 from team_report import p95, pool, read, summarize
 
@@ -122,9 +123,9 @@ def windows(sweeps, study=COST):
     total = max(int(r["round"]) for r in rows) // width
     print(total, "paired rotations of", width, "rounds each")
     comparisons = [(drivers[2], d) for d in drivers[3:]]
-    if study == REACH:
-        flags, reach, both = drivers[3:]
-        comparisons.extend([(flags, both), (reach, both)])
+    if study in (REACH, SETTLE):
+        first, second, combined = drivers[3:]
+        comparisons.extend([(first, combined), (second, combined)])
     if study == WRITES:
         both, delay, group, cached, single = drivers[3:]
         comparisons.extend((both, d) for d in drivers[4:])
@@ -139,7 +140,7 @@ def windows(sweeps, study=COST):
         comparisons.extend([(grouped, grouped_fast), (minimum, minimum_fast),
                             (fast, grouped_fast), (grouped, minimum),
                             (grouped_fast, minimum_fast), (fast, minimum_fast)])
-    if study in (COMBINED, TOKENS, WRITES, REACH):
+    if study in (COMBINED, TOKENS, WRITES, REACH, SETTLE):
         print("control", end=" ")
     print("driver metric faster median_change min_change max_change")
     for metric in ("ns", "cpu_ns", "p95_ns"):
@@ -151,7 +152,7 @@ def windows(sweeps, study=COST):
         measured = {d: costs(d) for d in drivers[2:]}
         for control, driver in comparisons:
             changes = [value / ref - 1 for value, ref in zip(measured[driver], measured[control], strict=True)]
-            if study in (COMBINED, TOKENS, WRITES, REACH):
+            if study in (COMBINED, TOKENS, WRITES, REACH, SETTLE):
                 print(control, end=" ")
             print(driver, metric, sum(d < 0 for d in changes), f"{median(changes):+.2%}",
                   f"{min(changes):+.2%}", f"{max(changes):+.2%}")
@@ -164,6 +165,7 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--settle", action="store_true", help="compare reverse loops")
     study.add_argument("--reach", action="store_true", help="compare long-match variants")
     study.add_argument("--writes", action="store_true", help="compare grouped token writes")
     study.add_argument("--tokens", action="store_true", help="compare deferred checks with Lead Fast")
@@ -197,6 +199,8 @@ def main():
         drivers = WRITE_DRIVERS
     if args.reach:
         drivers = REACH_DRIVERS
+    if args.settle:
+        drivers = SETTLE_DRIVERS
     if args.emission:
         drivers = EMISSION_DRIVERS
     if args.recovery:
@@ -234,6 +238,8 @@ def main():
             matrix = WRITES
         if args.reach:
             matrix = REACH
+        if args.settle:
+            matrix = SETTLE
         if args.emission:
             matrix = EMISSION
         if args.recovery:

@@ -11,7 +11,10 @@ import tempfile
 
 from history_study import images
 from key_study import parts
-from measure_team import REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, EMISSION_DRIVERS, command
+from measure_team import (
+    SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS,
+    COMBINED_DRIVERS, EMISSION_DRIVERS, command,
+)
 from series import invoke, run
 from shift_study import repeated
 from team_report import pool, read, summarize
@@ -192,6 +195,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--recovery", action="store_true")
+    mode.add_argument("--settle", action="store_true", help="compare reverse loops")
     mode.add_argument("--reach", action="store_true", help="compare long-match variants")
     mode.add_argument("--writes", action="store_true", help="compare grouped token writes")
     mode.add_argument("--tokens", action="store_true", help="compare deferred checks with Lead Fast")
@@ -203,7 +207,7 @@ def main():
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
-    replay = args.emission or args.combined or args.carry or args.tokens or args.writes or args.reach
+    replay = any((args.emission, args.combined, args.carry, args.tokens, args.writes, args.reach, args.settle))
     if replay and args.report:
         parser.error("replay requires the source images and uses the archived reference")
     if args.report:
@@ -227,6 +231,8 @@ def main():
             drivers = WRITE_DRIVERS
         if args.reach:
             drivers = REACH_DRIVERS
+        if args.settle:
+            drivers = SETTLE_DRIVERS
         reference = Path(__file__).resolve().parents[1] / "results/recovery-choices.csv.gz"
         with tempfile.TemporaryDirectory() as tmp:
             print(check_emission(Path(tmp), inputs, read(str(reference)), drivers), "identical Shift 8 PNGs per build")

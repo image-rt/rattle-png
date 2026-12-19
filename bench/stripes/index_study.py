@@ -10,7 +10,8 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS, DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
+    SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS,
+    DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
     RECOVERY_DRIVERS, SHORTEN_DRIVERS, SHIFT_BUILDS, SHIFT_IDENTICAL, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
 )
 from series import invoke, run
@@ -116,6 +117,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--settle", action="store_true", help="compare reverse loops")
     mode.add_argument("--reach", action="store_true", help="compare long-match variants")
     mode.add_argument("--writes", action="store_true", help="compare grouped token writes")
     mode.add_argument("--tokens", action="store_true", help="compare deferred checks with Lead Fast")
@@ -133,7 +135,9 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
-    if args.reach:
+    if args.settle:
+        variants = [(d, 8) for d in SETTLE_DRIVERS]
+    elif args.reach:
         variants = [(d, 8) for d in REACH_DRIVERS]
     elif args.writes:
         variants = [(d, 8) for d in WRITE_DRIVERS]
