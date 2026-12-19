@@ -45,7 +45,7 @@ def noise(rows):
         if key in measurements[d] or sizes.setdefault(key, size) != size:
             raise ValueError("duplicate or inconsistent frames")
         measurements[d][key] = int(r["ns"]), int(r["peak_kib"])
-    if set(measurements) != {"stripes-lanes", "stripes-majority"}:
+    if set(measurements) - {"stripes-guarded"} != {"stripes-lanes", "stripes-majority"}:
         raise ValueError("missing control")
     print("driver,median_ms,max_mib")
     for d, calls in measurements.items():

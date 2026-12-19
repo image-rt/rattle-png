@@ -68,11 +68,13 @@ def sizes(folder, args, writer):
                              run.digest(png), *heights])
 
 
-def noise(folder, rounds, writer):
+def noise(folder, rounds, writer, guarded):
     rng = random.Random(817)
     dims = 768, 512, 3
     batch = folder / "batch"
     drivers = [("stripes-majority", 4096), ("stripes-lanes", 0)]
+    if guarded:
+        drivers.append(("stripes-guarded", 0))
     writer.writerow(["round", "frame", "driver", "ns", "peak_kib", "bytes"])
     for i in range(rounds):
         frames = [rng.randbytes(768 * 512 * 3) for _ in range(5)]
@@ -90,6 +92,7 @@ def noise(folder, rounds, writer):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("study", choices=["trace", "sizes", "noise"])
+    parser.add_argument("--guarded", action="store_true", help="also time the noise guard")
     parser.add_argument("--photos", type=Path)
     parser.add_argument("--extra", type=Path)
     parser.add_argument("--unseen", type=Path)
@@ -102,7 +105,7 @@ def main():
         if args.study == "trace":
             trace(Path(tmp), args.photos, args.rounds, writer)
         elif args.study == "noise":
-            noise(Path(tmp), args.rounds, writer)
+            noise(Path(tmp), args.rounds, writer, args.guarded)
         else:
             sizes(Path(tmp), args, writer)
 

@@ -44,6 +44,9 @@ LANES = {"lanes": WARM[:2] + [
     ("inplace-majority4", 7), ("inplace-fixed", 7), ("inplace-eager", 7), ("inplace-selective", 7)
 ]}
 POLICIES = {"stripes-fixed": 0, "stripes-eager": 1, "stripes-selective": 2}
+GUARDED = {"guarded": LANES["lanes"] + [
+    (f"inplace-guarded-{name.removeprefix('stripes-')}", 7) for name in POLICIES
+]}
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
 MASKS = {"cpu0-15": range(16), "cpu0-7": range(8), "cpu8-15": range(8, 16),
@@ -60,6 +63,8 @@ def binary(driver):
 
 
 def command(name):
+    if name.startswith("stripes-guarded-"):
+        return "stripes-guarded", (POLICIES[name.replace("guarded-", "")],)
     if name in POLICIES:
         return "stripes-lanes", (POLICIES[name],)
     for exe in ("stripes-history", "stripes-majority"):
@@ -147,6 +152,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--guarded", action="store_const", const=GUARDED, dest="variants",
+                       help="pair all three row schedules with the noise check")
     study.add_argument("--lanes", action="store_const", const=LANES, dest="variants",
                        help="compare bounded row transfers with the fixed schedule")
     study.add_argument("--majority", action="store_const", const=MAJORITY, dest="variants",
