@@ -4,6 +4,7 @@ from io import StringIO
 import random
 import unittest
 
+from branch_study import SYMBOLS, sample_counts
 from cost_study import windows
 from measure_team import COMBINED, COMBINED_DRIVERS, command, placement
 from team_report import summarize
@@ -12,6 +13,13 @@ from test_team_report import fixtures
 
 
 class Combined(ShiftOutput):
+    def test_branch_samples(self):
+        lines = [f"    01af {symbol}" for symbol in SYMBOLS] + ["ff00 [unknown]", ""]
+        self.assertEqual(sample_counts(lines + lines[:1]), [5, 2, 1, 1])
+        for invalid in ([], lines[1:], lines + ["no address"], lines + ["badrow"]):
+            with self.assertRaises(ValueError):
+                sample_counts(invalid)
+
     def test_minimum_match_boundary(self):
         # On row zero Paeth predicts the preceding pixel's channel.
         # Invert it so repeated sequences have controlled lengths.
