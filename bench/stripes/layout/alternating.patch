@@ -1,0 +1,88 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# planned.rt portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See ../cost/LICENSE.zstd.
+# Bit 4 selects 15-bit hash heads for odd lanes. The low four bits
+# retain their workspace reuse meanings. Apply after fused and shared.
+--- a/deflate/src/lib.rt
++++ b/deflate/src/lib.rt
+@@ -253,4 +253,5 @@
+ #[derive(Drop)]
+ pub struct Workspace {
++    small: bool,
+     keep_links: bool,
+     keep_plan: bool,
+@@ -265,4 +266,5 @@
+     pub fn new(mask: usize) -> Workspace {
+         Workspace {
++            small: mask & 16 != 0,
+             keep_links: mask & 1 != 0,
+             keep_plan: mask & 2 != 0,
+--- a/deflate/src/links.rt
++++ b/deflate/src/links.rt
+@@ -26,13 +26,13 @@
+     /// Sized for an input of `len` bytes.
+     pub(crate) fn new(len: usize) -> Links {
+-        Links::restart(len, None)
++        Links::restart(len, None, false)
+     }
+
+-    pub(crate) fn restart(len: usize, saved: Option<Links>) -> Links {
++    pub(crate) fn restart(len: usize, saved: Option<Links>, small: bool) -> Links {
+         let (bits, size) = match len {
+             // Level 6 leaves the secondary link table unused.
+             0 => (1, 2),
+             1..=2048 => (12, 1 << 12),
+-            _ => (16, 1 << 16),
++            _ => if small { (15, 1 << 15) } else { (16, 1 << 16) },
+         };
+         // Retain the current part and one part of wide-plan lookahead.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -380,6 +380,6 @@
+     let has_short = effort.short_keys.0 > 0;
+     let (mut links, mut short_links) = (
+-        Links::restart(data.len(), work.links.take()),
+-        if has_short { Some(Links::restart(data.len(), work.short.take())) } else { None },
++        Links::restart(data.len(), work.links.take(), work.small),
++        if has_short { Some(Links::restart(data.len(), work.short.take(), work.small)) } else { None },
+     );
+     let mut prices = core::mem::replace(&mut work.table, Vec::new());
+--- a/driver/src/main.rt
++++ b/driver/src/main.rt
+@@ -20,5 +20,5 @@
+
+ // Every stripe can read the preceding raw row directly, even at a split.
+-fn piece(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, history: usize) -> Piece {
++fn piece(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, history: usize, lane: usize) -> Piece {
+     assert!(stride > 0 && row > 0 && row <= 268435456);
+     assert!(start < end && end <= pixels.len() && end <= 268435456);
+@@ -39,5 +39,5 @@
+     }
+     assert!(offset <= filtered.len());
+-    let mut cold = deflate::Workspace::new(0);
++    let mut cold = deflate::Workspace::new((lane & 1) * 16);
+     with_history(&filtered[offset..], extra, start == 0, end == pixels.len(), &mut cold)
+ }
+@@ -72,5 +72,5 @@
+     if workers == 1 {
+         let mut out = Vec::new();
+-        out.push(piece(pixels, row, stride, start, end, history));
++        out.push(piece(pixels, row, stride, start, end, history, 0));
+         return out;
+     }
+--- a/driver/src/team.rt
++++ b/driver/src/team.rt
+@@ -80,5 +80,5 @@
+             base.checked_sub(row * margin).unwrap().checked_add(row * b).unwrap()
+         };
+-        parts.push(piece(input, row, c as usize, start, end, history));
++        parts.push(piece(input, row, c as usize, start, end, history, i));
+         start = end;
+     }
+@@ -136,5 +136,5 @@
+     }
+     // Only the leaf worker touches this state, including the caller lane.
+-    let mut workspace = deflate::Workspace::new(team.mask);
++    let mut workspace = deflate::Workspace::new(team.mask | ((lane & 1) * 16));
+     let mut gate = [0u8; 1];
+     team.gate.wait();

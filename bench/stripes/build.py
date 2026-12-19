@@ -282,7 +282,7 @@ def main():
                       help="sample Paeth residuals with a 20 Ki-token queue")
     mode.add_argument("--handoff", action="store_true",
                       help="compare a completion barrier and alternating result slots")
-    mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex"),
+    mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating"),
                       help="reuse offsets, pack costs and optionally retain 15-bit hashes")
     mode.add_argument("--suffix", choices=("ordered", "dual", "pair", "guards"),
                       help="compare paired suffix costs and vectorized cover checks")
@@ -401,8 +401,10 @@ def main():
                             HERE / "cost" / f"{args.cost}.patch"], check=True)
             binary = "stripes-" + args.cost
         if args.layout:
-            both = args.layout in ("packed", "smallindex")
+            both = args.layout in ("packed", "smallindex", "alternating")
             patches = ("fused", "shared") if both else (args.layout,)
+            if args.layout == "alternating":
+                patches += ("alternating",)
             for patch in patches:
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{patch}.patch"], check=True)
@@ -431,7 +433,7 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
-            if args.layout in ("fused", "packed", "smallindex"):
+            if args.layout in ("fused", "packed", "smallindex", "alternating"):
                 check_loop_bound(folder, bazel, flags, "fused")
             if args.cost == "batch" or args.suffix in ("ordered", "dual", "pair"):
                 check_loop_bound(folder, bazel, flags, "pair" if args.suffix else "batch")

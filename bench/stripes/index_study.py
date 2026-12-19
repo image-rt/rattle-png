@@ -12,7 +12,7 @@ from series import invoke, run
 from team_report import read
 from workspace_study import LONG, SYNTHETIC, batches
 
-VARIANTS = [(command(binary(d))[0], n) for d, n in INDEX["index"][2:]]
+VARIANTS = [(command(binary(d))[0], n) for d, n in INDEX["index"][2:]] + [("stripes-alternating", 8)]
 REFERENCE = Path(__file__).resolve().parents[1] / "results/lanes-sizes.csv"
 
 
@@ -53,7 +53,7 @@ def report(rows, reference):
         if frames.setdefault(sample, image) != image:
             raise ValueError("changed frame")
         output = r["output_sha256"], size
-        key = source, n, driver == "stripes-smallindex"
+        key = source, n, "full" if driver in ("stripes-packed", "stripes-handoff") else driver
         if outputs.setdefault(key, output) != output:
             raise ValueError("changed PNG for the same index and stripe count")
         peaks[variant] = max(peaks[variant], peak)
@@ -63,7 +63,7 @@ def report(rows, reference):
         ref = fixed[item]
         if ref["input_sha256"] != source:
             raise ValueError("changed input")
-        if n == 7 and driver != "stripes-smallindex" and output != (ref["output_sha256"], int(ref["bytes"])):
+        if n == 7 and key[-1] == "full" and output != (ref["output_sha256"], int(ref["bytes"])):
             raise ValueError("changed fixed PNG")
         sizes[variant][item] = size
     if (set(seen) != set(VARIANTS) or not fixed or not (SYNTHETIC | LONG) <= {k[0] for k in frames}
