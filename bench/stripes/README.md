@@ -334,3 +334,76 @@ must fail the planner precondition. The choice of overlap, equivalence
 of the reconstructed history, removal of the prefix, thread coordination
 and final PNG assembly are covered by runtime checks and tests. The
 end-to-end composition of the PNG remains outside the proof.
+
+## Bounded row transfers
+
+The [scheduling experiment](../results/lanes.md) starts from the 4 KiB
+majority profile. Build the [sequence controls](#reusing-workers) and
+`--majority` first. Use the same Linux AVX-512 target as the history study.
+
+```sh
+python3 bench/stripes/build.py --lanes --check-proof
+python3 bench/stripes/build.py --guarded
+python3 bench/stripes/test_lanes.py
+python3 bench/stripes/test_lane_report.py
+python3 bench/stripes/test_team_report.py
+for n in 20 30 24; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --lanes \
+        --photos /path/to/kodak --rounds "$n" --output ".work/lanes-$n.csv"
+done
+python3 bench/stripes/team_report.py .work/lanes-20.csv .work/lanes-30.csv .work/lanes-24.csv
+for run in a b; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --guarded \
+        --photos /path/to/kodak --rounds 24 --output ".work/guard-$run.csv"
+done
+python3 bench/stripes/team_report.py .work/guard-a.csv .work/guard-b.csv
+```
+
+The [team](lanes/team.rt) reads the same initial row ranges on every
+frame. Before releasing the workers, the caller [samples vertical
+differences](lanes/plan.rt) at 511-byte intervals within each range.
+Nearly flat regions get a weight of 72. Light texture gets 120,
+moderate to high texture 106 and the remaining cases 100. These weights
+are empirical and the samples precede Paeth. Each interior boundary
+moves toward its heavier neighbor by half the weight gap in rows.
+The selective policy skips gaps below 16. The margin is at most eight
+rows, at most one eighteenth of a nominal stripe and small enough to
+retain a full history and its Paeth predecessor. If the stripe cannot
+support the history, transfers are disabled.
+
+Both neighbors see the same boundary. The caller copies only needed
+boundary pixels and the preceding rows into the preallocated margins.
+The workers filter the chosen slices in place. Rattle checks that the
+boundary calculation stays inside the margin. The mutation test adds
+one to the largest right shift. Tests compare actual IDAT cuts with
+a Python model and compare the whole PNG with a serial encoder that
+reads the original contiguous frame. The parallel transfer protocol
+and end-to-end PNG correctness remain test-covered.
+
+The [short destination](lanes/driver.patch) first allows seven eighths
+of the new filtered bytes, rounded up, plus the stored history prefix.
+If a seeded fragment exceeds that space, it is encoded again using the
+original capacity. The [noise check](lanes/guard.rt) uses the full size
+immediately for inputs shorter than 32 KiB or when at most one in twelve
+sampled residuals has magnitude below four. This check samples every
+512 bytes starting after the filter tag. A wrong estimate can still
+trigger the retry. The first stripe and stripes without history use
+their previous output allocation.
+
+### Separate diagnostics
+
+In both scheduling binaries the numeric argument after the input path
+selects fixed (0), eager (1) or selective (2) cuts. The sequence operation
+is `inplace`. The `encode` operation supplies the serial reference.
+Adding ten to the policy number enables worker timing in the sequence
+driver. The timing sweeps above leave the diagnostic output disabled.
+
+```sh
+taskset -c 0-15 python3 bench/stripes/lane_study.py trace \
+    --photos /path/to/kodak --rounds 24 > .work/trace.csv
+taskset -c 0-15 python3 bench/stripes/lane_study.py noise \
+    --guarded --rounds 24 > .work/noise.csv
+python3 bench/stripes/lane_report.py .work/trace.csv .work/noise.csv
+python3 bench/stripes/lane_study.py sizes --guarded --photos /path/to/kodak \
+    --extra /path/to/other-jpegs --unseen /path/to/reserved-jpegs > .work/rows.csv
+```

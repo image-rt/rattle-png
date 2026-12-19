@@ -203,6 +203,13 @@ passed. On Kodak it peaked at **7.977 MiB** and ran **8.40×** as fast
 as warmed v0.1.0. The previous configuration reached 8.37× in those
 same runs. Neither reproduced the earlier 10× result.
 
+The [worker scheduling study](bench/results/lanes.md) found no consistent
+speed advantage from moving stripe boundaries. With fixed cuts, a smaller
+output buffer and a noise check, two 24-round Kodak runs reached **10.99×**
+and **10.29×** over warmed v0.1.0. Peak RSS was **7.816 MiB** on Kodak
+and **8.285 MiB** on random RGB data. Selective shifts reduced pooled
+Kodak P95 by 20.2% versus guarded fixed cuts in these two runs.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
