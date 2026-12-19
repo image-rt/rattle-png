@@ -210,6 +210,15 @@ and **10.29×** over warmed v0.1.0. Peak RSS was **7.816 MiB** on Kodak
 and **8.285 MiB** on random RGB data. Selective shifts reduced pooled
 Kodak P95 by 20.2% versus guarded fixed cuts in these two runs.
 
+In the [DEFLATE workspace study](bench/results/workspace.md), reusing
+planner storage reduced median warm RSS by 156 KiB. With full reuse,
+seven persistent workers reached **10.83×** over warmed v0.1.0 and
+**7.719 MiB** peak RSS in a 56-round Kodak comparison. An earlier
+72-round series reached **9.74×**. Reserving stripe output capacity
+reduced the mixed photo and noise peak from 9,428 to 8,516 KiB,
+still above the 8 MiB target. The PNG bytes matched the fixed
+schedule on all 52 images.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

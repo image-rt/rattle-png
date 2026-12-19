@@ -407,3 +407,57 @@ python3 bench/stripes/lane_report.py .work/trace.csv .work/noise.csv
 python3 bench/stripes/lane_study.py sizes --guarded --photos /path/to/kodak \
     --extra /path/to/other-jpegs --unseen /path/to/reserved-jpegs > .work/rows.csv
 ```
+
+## Reusing DEFLATE storage
+
+The [workspace study](../results/workspace.md) uses the Linux AVX-512
+[sequence controls](#reusing-workers) and the fixed schedule from the
+[noise check](#bounded-row-transfers). Build the standard and series
+drivers first. Run each sweep separately on the same CPU set.
+
+```sh
+python3 bench/stripes/build.py --guarded
+python3 bench/stripes/build.py --workspace --check-proof
+python3 bench/stripes/build.py --reserved --check-proof
+python3 bench/stripes/test_workspace.py
+python3 bench/stripes/test_team_report.py
+for id in a b c d; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --workspace \
+        --photos /path/to/kodak --rounds 18 --output ".work/workspace-$id.csv"
+done
+for id in a b; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --reserved \
+        --photos /path/to/kodak --rounds 28 --output ".work/reserved-$id.csv"
+done
+python3 bench/stripes/team_report.py .work/workspace-{a,b,c,d}.csv
+python3 bench/stripes/team_report.py .work/reserved-{a,b}.csv
+taskset -c 0-15 python3 bench/stripes/workspace_study.py \
+    --photos /path/to/kodak --extra /path/to/other-jpegs \
+    --unseen /path/to/reserved-jpegs --rounds 6 > .work/transitions.csv
+python3 bench/stripes/workspace_study.py --report .work/transitions.csv
+```
+
+The transition report checks input and output digests against the fixed
+rows of [lanes-sizes.csv](../results/lanes-sizes.csv). To use a different
+corpus, supply `--reference` with a table produced by `lane_study.py sizes`
+on those same images. Keep at least one landscape Kodak photo.
+
+Both `inplace` drivers use the integer after the input path as a mask.
+Add 1 for match links, 2 for planner storage, 4 for tokens and 8 for
+Huffman tables. A mask of 0 releases them after every call. The
+`encode` reference always uses fresh state. The [reserved variant](workspace/reserve.patch)
+also allocates the maximum stripe destination up front and initializes
+only the part needed by each attempt. This changes reserved capacity
+even when RSS stays the same.
+
+The [workspace patch](workspace/deflate.patch) keeps the final DEFLATE
+contract and the open fragment contract. Seeded fragments include the
+temporary history prefix in their specification. The [token checkout](workspace/writer.rt)
+proves the requested length even if the saved vector has another size.
+`--check-proof` tests this by weakening the length check to a check for
+emptiness. It also reruns the five negative checks from the guarded
+driver. Tests compare exact PNG bytes across frames, including a retry
+after a misleading noise sample. End-to-end PNG correctness, concurrent
+assembly and equivalence between masks remain outside the proof.
+Retained scratch can contain previous frame data. The driver does
+not provide secure erasure.
