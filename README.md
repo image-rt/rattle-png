@@ -196,6 +196,13 @@ of their original sizes. The two runs reached 9.79× and 10.59×, and
 three of twelve additional photos exceeded 1%. This benchmark consumes
 writable input stripes. The public API still borrows the caller's pixels.
 
+A [cross-stripe dictionary experiment](bench/results/history.md) kept
+**51 of 52 files** within 1% of v0.1.0 using 4 KiB of history and a new
+match-key rule. All 36 tuning images and 15 of 16 unseen wallpapers
+passed. On Kodak it peaked at **7.977 MiB** and ran **8.40×** as fast
+as warmed v0.1.0. The previous configuration reached 8.37× in those
+same runs. Neither reproduced the earlier 10× result.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

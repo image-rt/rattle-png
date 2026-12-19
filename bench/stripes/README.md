@@ -277,3 +277,60 @@ python3 bench/stripes/build.py --short
 python3 bench/stripes/key_study.py --inplace --photos /path/to/kodak \
     --holdout /path/to/other-jpegs > .work/inplace-sizes.csv
 ```
+
+## Cross-stripe history
+
+The [history experiment](../results/history.md) adds an optional dictionary
+to the [in-place encoder](#in-place-filtering). Build its sequence controls
+and `--residual20` first. These are isolated benchmark binaries for the
+same Linux AVX-512 target. Only the history binaries take an extra argument
+in bytes after the input path and before the sequence length.
+
+```sh
+python3 bench/stripes/build.py --history --check-proof
+python3 bench/stripes/build.py --majority --check-proof
+python3 bench/stripes/test_history.py
+python3 bench/stripes/test_team_report.py
+taskset -c 0-15 python3 bench/stripes/measure_team.py --history \
+    --photos /path/to/kodak --rounds 20 --output .work/history.csv
+python3 bench/stripes/team_report.py .work/history.csv
+for n in 20 30; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --majority \
+        --photos /path/to/kodak --rounds "$n" --output ".work/majority-$n.csv"
+done
+python3 bench/stripes/team_report.py .work/majority-20.csv .work/majority-30.csv
+python3 bench/stripes/history_study.py --photos /path/to/kodak \
+    --extra /path/to/other-jpegs --unseen /path/to/reserved-jpegs > .work/history-sizes.csv
+```
+
+The size study uses ImageMagick for both optional JPEG directories.
+It checks both layouts against each other, compares exact Paeth rows and
+stripe cuts, decodes pixels with Rust png, and runs raw zlib controls.
+The tests also cover all four readers, repeated frames, the minimum
+stripe height and a stream that needs the prior stripe to decode.
+
+For a window of `k` bytes and `b` packed bytes per row, each worker after
+the first recomputes `ceil(k / (b + 1))` Paeth rows. Before dispatch,
+the caller copies these raw rows and their predecessor into the next
+worker's buffer. Each worker then filters backwards as usual and drops
+the excess filtered bytes at the front. A single worker, a zero window
+or stripes too short for the overlap use independent compression.
+The window must be a multiple of the 4 KiB planner part up to 32 KiB.
+
+The [block writer and planner patch](history.patch) constructs a non-final
+stored block for the history and starts the search after it. The planner
+hashes those bytes and checks matches against the combined input.
+The [driver](history-driver.patch) uses a [prefix check](overlap.rt)
+for the header, length, complement and payload before skipping the
+stored block in the IDAT.
+It accounts for just the new bytes in the checksums. The PNG decoder has
+already seen the same history in the preceding stripe. The file remains
+one zlib stream and needs no external dictionary.
+
+Rattle checks that the [seeded stream](history.rt), including its stored
+prefix, represents the combined bytes when it fits. It checks both the
+open and final cases. The mutation test restarts the search at zero and
+must fail the planner precondition. The choice of overlap, equivalence
+of the reconstructed history, removal of the prefix, thread coordination
+and final PNG assembly are covered by runtime checks and tests. The
+end-to-end composition of the PNG remains outside the proof.
