@@ -85,6 +85,24 @@ def check_final_flag(folder, bazel):
     print("Rejected premature BFINAL in the stripe proof")
 
 
+def check_distance(folder, bazel, flags):
+    """A distance minus one equal to REACH is outside the window."""
+    path = folder / "deflate/src/planned.rt"
+    source = path.read_text()
+    marker = "if back < REACH { back } else { 0 }"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing direct link bound")
+    path.write_text(source.replace(marker, marker.replace("<", "<=")))
+    try:
+        result = subprocess.run([bazel, "build", *flags, f"//{folder}/deflate"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0 or "error: `planned-distance` has goals" not in result.stdout:
+            raise RuntimeError(result.stdout)
+    finally:
+        path.write_text(source)
+    print("Rejected direct link one byte beyond the DEFLATE window")
+
+
 def check_lead_count(folder, bazel, flags):
     """An undersized table must fail the verified planner's preconditions."""
     path = folder / "deflate/src/planned.rt"
@@ -231,6 +249,8 @@ def main():
                       help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--residual20", action="store_true",
                       help="sample Paeth residuals with a 20 Ki-token queue")
+    mode.add_argument("--direct", action="store_true",
+                      help="read scalar match candidates directly from the link ring")
     mode.add_argument("--reserved", action="store_true",
                       help="reserve the retry capacity in the workspace driver")
     mode.add_argument("--workspace", action="store_true",
@@ -253,7 +273,9 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        workspace = args.workspace or args.reserved
+        direct = args.direct
+        reserved = args.reserved or direct
+        workspace = args.workspace or reserved
         guarded = args.guarded or workspace
         scheduling = args.lanes or guarded
         majority = args.majority or scheduling
@@ -311,7 +333,7 @@ def main():
         template = (HERE / "BUILD.template").read_text()
         if wide:
             profiles = ("compact", "balanced", "short", "residual", "residual20",
-                        "history", "majority", "lanes", "guarded", "workspace", "reserved")
+                        "history", "majority", "lanes", "guarded", "workspace", "reserved", "direct")
             profile = next((name for name in profiles if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
@@ -322,9 +344,10 @@ def main():
             template = template.replace("    o3 = True,", f'    o3 = True,\n    processor = "{PROCESSOR}",')
         if workspace:
             workspace_profile(folder)
-        if args.reserved:
-            subprocess.run(["git", "apply", "--directory", folder,
-                            HERE / "workspace/reserve.patch"], check=True)
+        for enabled, patch in ((reserved, "reserve"), (direct, "direct")):
+            if enabled:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "workspace" / f"{patch}.patch"], check=True)
         (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
         drivers = {binary: driver}
         if args.adaptive:
@@ -348,7 +371,9 @@ def main():
                 check_destination(driver, bazel, flags)
             if history:
                 check_history(folder, bazel, flags)
-            if compact:
+            if direct:
+                check_distance(folder, bazel, flags)
+            elif compact:
                 check_lead_count(folder, bazel, flags)
             check_final_flag(folder, bazel)
 

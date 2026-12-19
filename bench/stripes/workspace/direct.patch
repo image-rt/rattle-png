@@ -1,0 +1,222 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# Derived from the isolated planner and proof files in the reserved driver.
+--- a/deflate/src/lib.rt
++++ b/deflate/src/lib.rt
+@@ -257,5 +257,4 @@
+     links: Option<links::Links>,
+     short: Option<links::Links>,
+-    leads: Vec<u32>,
+     table: Vec<u64>,
+     window: Vec<u8>,
+@@ -269,5 +268,5 @@
+             keep_plan: mask & 2 != 0,
+             links: None, short: None,
+-            leads: Vec::new(), table: Vec::new(), window: Vec::new(),
++            table: Vec::new(), window: Vec::new(),
+             writer: blocks::Writer::new(mask & 4 != 0, mask & 8 != 0),
+         }
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -14,5 +14,5 @@
+ use crate::prices::{CLASSES, Counts, DOWN, LENGTHS, NEVER, PRICES, class};
+ use crate::wide_plan::WidePlan;
+-use crate::{LONGEST, REACH, STRETCH, zeros};
++use crate::{LONGEST, REACH, STRETCH};
+ use blocks::Blocks;
+ use bytes::{extend_match, load32, load64, match8, match16, match32, match_about, put};
+@@ -30,18 +30,13 @@
+ pub(crate) const HIGH: u64 = 0xffff_ffff_0000_0000;
+
+-/// For each place of the part, where its link leads in the window, less 8. Then for each a tag: the
+-/// distance less 1 above 16 bits, and its class. A link out of reach leads to the byte before.
+-#[inline(never)]
+-fn lay_out(from: usize, len: usize, links: &[u16], leads: &mut [u32])
+-    requires { (len ≤ types.links-PART) × (len ≤ length links.now) × (2 * types.links-PART ≤ length leads.old) }
+-{
+-    let (start, mut i) = (from & 0xffff, 0);
+-    'places: while i < len {
+-        let back = (start + i + 0xffff - links[i] as usize) & 0xffff;
+-        let back = if back < REACH { back } else { 0 };
+-        leads[i] = (HERE - 9 + i - back) as u32;
+-        leads[PART + i] = tag(back as u32);
+-        i += 1;
+-    }
++/// Recover the distance minus one directly from the current link.
++/// An out-of-range link still points to the preceding byte.
++#[inline(always)]
++fn distance(from: usize, i: usize, previous: u16) -> usize
++    requires { i < types.links-PART }
++    ensures { result < types.REACH }
++{
++    let back = ((from & 0xffff) + i + 0xffff - previous as usize) & 0xffff;
++    if back < REACH { back } else { 0 }
+ }
+
+@@ -154,12 +149,11 @@
+     effort: &Effort,
+     links: &Links,
+-    leads: &[u32],
++    short: &Links,
+     table: &mut [u64],
+ )
+     requires window { (types.planned-WINDOW ≤ length window.now) × (len ≤ types.links-PART) }
+-    requires leads { 2 * types.links-PART ≤ length leads.now }
+-    requires short { has_short ≡ true → 4 * types.links-PART ≤ length leads.now }
+     requires table { types.planned-TABLE ≤ length table.old }
+ {
++    let previous = links.part(from);
+     let limit = if long < 8 { 1u64 << (8 * long) } else { 0 };
+     table
+@@ -174,8 +168,10 @@
+     'places: while i > 0 {
+         i -= 1;
+-        let (bytes, place) = (load64(window, HERE + i), (leads[i] & 0xffff) as usize);
++        let back = distance(from, i, previous[i]);
++        let place = HERE - 9 + i - back;
++        let bytes = load64(window, HERE + i);
+         let ahead = (load64(window, place + 8) ^ bytes | limit).trailing_zeros();
+         let behind = (load64(window, place) ^ load64(window, HERE + i - 8)).leading_zeros();
+-        let (found, own) = (ahead << 20 | behind, priced(leads[PART + i], table));
++        let (found, own) = (ahead << 20 | behind, priced(tag(back as u32), table));
+         held = if held & 0xffff8 == 0 {
+             0
+@@ -210,11 +206,8 @@
+         best = best.wrapping_add(price);
+         if has_short {
+-            let len = match8(
+-                window,
+-                HERE + i,
+-                (leads[2 * PART + i] & 0xffff) as usize + 8,
+-            );
++            let near = distance(from, i, short.part(from)[i]);
++            let len = match8(window, HERE + i, HERE - 1 + i - near);
+             let short = least(cost(i, len, 0, table), cost(i, len, 1, table));
+-            best = least(best, short.wrapping_add(priced(leads[3 * PART + i], table)));
++            best = least(best, short.wrapping_add(priced(tag(near as u32), table)));
+         }
+         best = least(best, rest.wrapping_add(table[(bytes & 0xff) as usize]));
+@@ -233,12 +226,10 @@
+     effort: &Effort,
+     links: &Links,
+-    leads: &[u32],
+     table: &mut [u64],
+ )
+     requires window { (types.planned-WINDOW ≤ length window.now) × (len ≤ types.links-PART) }
+-    requires leads { 2 * types.links-PART ≤ length leads.now }
+     requires table { types.planned-TABLE ≤ length table.old }
+ {
+-    plan(window, from, len, 8, false, effort, links, leads, table)
++    plan(window, from, len, 8, false, effort, links, links, table)
+ }
+
+@@ -250,9 +241,8 @@
+     effort: &Effort,
+     links: &Links,
+-    leads: &[u32],
++    short: &Links,
+     table: &mut [u64],
+ )
+     requires window { (types.planned-WINDOW ≤ length window.now) × (len ≤ types.links-PART) }
+-    requires leads { 4 * types.links-PART ≤ length leads.now }
+     requires table { types.planned-TABLE ≤ length table.old }
+ {
+@@ -265,5 +255,5 @@
+         effort,
+         links,
+-        leads,
++        short,
+         table,
+     )
+@@ -271,10 +261,11 @@
+
+ /// Whether more than a few of a sample of links lead to a match.
+-fn has_matches(window: &[u8], leads: &[u32]) -> bool
+-    requires { (types.planned-WINDOW ≤ length window.now) × (types.links-PART ≤ length leads.now) }
++fn has_matches(window: &[u8], from: usize, previous: &[u16]) -> bool
++    requires { (types.planned-WINDOW ≤ length window.now) × (types.links-PART ≤ length previous.now) }
+ {
+     let (mut i, mut count) = (0, 0);
+     'samples: while i < PART {
+-        count += (match8(window, HERE + i, (leads[i] & 0xffff) as usize + 8) + 5) / 8;
++        let back = distance(from, i, previous[i]);
++        count += (match8(window, HERE + i, HERE - 1 + i - back) + 5) / 8;
+         i += 15;
+     }
+@@ -396,10 +387,7 @@
+         Links::restart(if has_short { data.len() } else { 0 }, work.short.take()),
+     );
+-    let lead_count = if has_short { 4 * PART } else { 2 * PART };
+-    let mut lead_storage = core::mem::replace(&mut work.leads, Vec::new());
+-    if lead_storage.len() != lead_count { lead_storage = zeros(lead_count); }
+     let mut prices = core::mem::replace(&mut work.table, Vec::new());
+     if prices.len() == TABLE { prices.fill(NEVER); } else { prices = vec![NEVER; TABLE]; }
+-    let (leads, table) = (lead_storage.as_mut_slice(), prices.as_mut_slice());
++    let table = prices.as_mut_slice();
+     let mut wide = if is_wide && !has_short && data.len() >= PART {
+         Some(WidePlan::new())
+@@ -473,18 +461,6 @@
+             wide.lay_out(window, from, links.part(from))
+         } else {
+-            lay_out(from, len, links.part(from), leads);
+-            if has_short {
+-                lay_out(
+-                    from,
+-                    len,
+-                    short_links.part(from),
+-                    leads.split_at_mut(2 * PART).1,
+-                );
+-            }
+-            len < PART
+-                || has_matches(
+-                    window,
+-                    leads.split_at(if has_short { 2 * PART } else { 0 }).1,
+-                )
++            let sample = if has_short { short_links.part(from) } else { links.part(from) };
++            len < PART || has_matches(window, from, sample)
+         };
+         if is_planned {
+@@ -498,7 +474,7 @@
+                 wide.plan(window, ahead, from, effort.depth, &mut links, table);
+             } else if has_short {
+-                plan_both(window, from, len, effort, &links, leads, table);
++                plan_both(window, from, len, effort, &links, &short_links, table);
+             } else {
+-                plan_long(window, from, len, effort, &links, leads, table);
++                plan_long(window, from, len, effort, &links, table);
+             }
+         }
+@@ -525,5 +501,4 @@
+     }
+     if work.keep_plan {
+-        work.leads = lead_storage;
+         work.table = prices;
+         work.window = edges;
+--- a/deflate/proofs/Invariants.antt
++++ b/deflate/proofs/Invariants.antt
+@@ -185,7 +185,4 @@
+ }
+
+-abbrev pub planned-lay_out : given.planned-lay_out-given
+-planned-lay_out = record { places = λ _. Unit {0}; places-measure = λ now. now.len - now.i }
+-
+ abbrev pub planned-longest : given.planned-longest-given
+ planned-longest = record {
+--- a/deflate/proofs/Plans.antt
++++ b/deflate/proofs/Plans.antt
+@@ -14,8 +14,4 @@
+     needs.planned-search-hurry-at-requires-clause-steps-goal
+ planned-search-hurry-at-requires-clause-steps known = grind ops
+-
+-pub planned-search-lay_out-then-has_short-requires :
+-    needs.planned-search-lay_out-then-has_short-requires-goal
+-planned-search-lay_out-then-has_short-requires known = grind ops
+
+ pub wide_plan-add_up-settle-rest-4-requires-clause-prices :
+@@ -40,7 +36,4 @@
+ wide_plan-add_up-in_bounds-costs-3 known = grind ops
+
+-pub planned-plan-cast-bytes-2 : needs.planned-plan-cast-bytes-2-goal
+-planned-plan-cast-bytes-2 known = grind ops
+-
+ pub wide_plan-add_up-cast-ahead : needs.wide_plan-add_up-cast-ahead-goal
+ wide_plan-add_up-cast-ahead known = grind ops
