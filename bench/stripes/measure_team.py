@@ -84,7 +84,10 @@ INDEX = {"index": WARM[:2] + [
 ALTERNATING = {"alternating": [
     pair for pair in INDEX["index"] if pair != ("inplace-smallindex", 7)
 ] + [("inplace-alternating", 8)]}
-CPU_STUDIES = {"workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
+TUNING = {"tuning": WARM[:2] + [("inplace-alternating", 8)] + [
+    ("inplace-stable", n) for n in (7, 8, 9)
+]}
+CPU_STUDIES = {"tuning": TUNING, "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
                "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
                "layout": LAYOUT, "index": INDEX, "alternating": ALTERNATING}
 WORKER_BINARIES = ("stripes-workspace", "stripes-reserved", "stripes-direct", "stripes-lean")
@@ -119,7 +122,7 @@ def placement(driver, trial):
 
 
 def command(name):
-    if name in LOOP_BINARIES or name in ("stripes-smallindex", "stripes-alternating"):
+    if name in LOOP_BINARIES or name in ("stripes-smallindex", "stripes-alternating", "stripes-stable"):
         return name, (PROTOCOLS["handoff"],)
     for protocol, code in PROTOCOLS.items():
         if name.startswith(f"stripes-{protocol}-"):
@@ -219,6 +222,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--tuning", action="store_const", const=TUNING, dest="variants",
+                       help="compare one prefix per stripe at seven to nine workers")
     study.add_argument("--alternating", action="store_const", const=ALTERNATING, dest="variants",
                        help="alternate index sizes on adjacent workers")
     study.add_argument("--index", action="store_const", const=INDEX, dest="variants",

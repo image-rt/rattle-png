@@ -58,9 +58,10 @@ def summarize(rows):
     if set(inputs) != PHOTOS or rounds != set(range(1, len(rounds) + 1)):
         raise ValueError("expected complete photos and consecutive rounds")
     for mode, drivers in variants.items():
+        goal = 12 if mode == "tuning" else 10
         print(f"### {mode} ({len(rounds)} rounds)\n")
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
-              "Bytes | Growth | ≤1% | Both | Max MiB | Worst growth |")
+              f"Bytes | Growth | ≤1% | Both (≥{goal}×) | Max MiB | Worst growth |")
         print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         cpu_rows = []
         for driver, n in drivers:
@@ -98,7 +99,7 @@ def summarize(rows):
             if (driver, n) == drivers[1]:
                 current = ns
             within = [k for k in sizes if 100 * sizes[k] <= 101 * baseline[k]]
-            both = sum(10 * typical[k] <= original[k] for k in within)
+            both = sum(goal * typical[k] <= original[k] for k in within)
             rel = sum(sizes.values()) / sum(baseline.values()) - 1
             worst = max(sizes[k] / baseline[k] - 1 for k in sizes)
             speed = mean(original.values()) / ns

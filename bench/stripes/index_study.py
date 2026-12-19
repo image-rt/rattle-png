@@ -9,12 +9,13 @@ import sys
 import tempfile
 
 from history_study import images
-from measure_team import INDEX, binary, command
+from measure_team import INDEX, TUNING, binary, command
 from series import invoke, run
 from team_report import read
 from workspace_study import LONG, SYNTHETIC, batches
 
 VARIANTS = [(command(binary(d))[0], n) for d, n in INDEX["index"][2:]] + [("stripes-alternating", 8)]
+STABLE = [(binary(d), n) for d, n in TUNING["tuning"][2:]]
 REFERENCE = Path(__file__).resolve().parents[1] / "results/lanes-sizes.csv"
 
 
@@ -34,7 +35,7 @@ def sequences(grouped):
     yield "portrait", dims, photos + patterns
 
 
-def measure(folder, grouped, writer):
+def measure(folder, grouped, writer, variants=VARIANTS):
     batch, out = folder / "batch", folder / "out.png"
     checked = set()
     writer.writerow(["group", "image", "shape", "position", "input_sha256", "driver", "workers",
@@ -42,7 +43,7 @@ def measure(folder, grouped, writer):
     for group, dims, frames in sequences(grouped):
         batch.write_bytes(b"".join(raw for _, raw in frames))
         hashes = [run.digest(raw) for _, raw in frames]
-        for driver, n in VARIANTS:
+        for driver, n in variants:
             calls = invoke(driver, dims, n, batch, len(frames), 1, inplace=True)
             for i, ((name, raw), (png, _, _, peak)) in enumerate(zip(frames, calls, strict=True)):
                 digest = run.digest(png)
@@ -55,7 +56,7 @@ def measure(folder, grouped, writer):
                 writer.writerow([group, name, "x".join(map(str, dims)), i, hashes[i], driver, n, digest, len(png), peak])
 
 
-def report(rows, reference):
+def report(rows, reference, variants=VARIANTS):
     fixed = {(r["group"], r["image"]): r for r in reference if r["policy"] == "fixed"}
     frames, seen, outputs = {}, defaultdict(set), {}
     peaks, sizes = defaultdict(int), defaultdict(dict)
@@ -85,11 +86,11 @@ def report(rows, reference):
         if n == 7 and full and output != (ref["output_sha256"], int(ref["bytes"])):
             raise ValueError("changed fixed PNG")
         sizes[variant][item] = size
-    if (set(seen) != set(VARIANTS) or not fixed or not (SYNTHETIC | LONG | {"portrait"}) <= {k[0] for k in frames}
-            or any(seen[v] != frames.keys() or sizes[v].keys() != fixed.keys() for v in VARIANTS)):
+    if (set(seen) != set(variants) or not fixed or not (SYNTHETIC | LONG | {"portrait"}) <= {k[0] for k in frames}
+            or any(seen[v] != frames.keys() or sizes[v].keys() != fixed.keys() for v in variants)):
         raise ValueError("incomplete measurements")
     print("driver workers peak_KiB within_1% aggregate_growth exceptions")
-    for v in VARIANTS:
+    for v in variants:
         original = sum(int(r["original"]) for r in fixed.values())
         bad = [k[1] for k, size in sizes[v].items() if 100 * size > 101 * int(fixed[k]["original"])]
         print(*v, peaks[v], len(fixed) - len(bad), f"{sum(sizes[v].values()) / original - 1:+.3%}", *bad)
@@ -98,18 +99,20 @@ def report(rows, reference):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
+    parser.add_argument("--tuning", action="store_true", help="measure the stable stripe keys")
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
+    variants = STABLE if args.tuning else VARIANTS
     if args.report:
-        return report(read(args.report), read(str(REFERENCE)))
+        return report(read(args.report), read(str(REFERENCE)), variants)
     if not all((args.photos, args.extra, args.unseen)):
         parser.error("supply all three image directories")
     grouped = defaultdict(list)
     for group, name, dims, raw in images(args.photos, args.extra, args.unseen):
         grouped[group, dims].append((name, raw))
     with tempfile.TemporaryDirectory() as tmp:
-        measure(Path(tmp), grouped, csv.writer(sys.stdout, lineterminator="\n"))
+        measure(Path(tmp), grouped, csv.writer(sys.stdout, lineterminator="\n"), variants)
 
 
 if __name__ == "__main__":

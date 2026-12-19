@@ -6,8 +6,8 @@ import random
 import tempfile
 import unittest
 
-from index_study import VARIANTS, report
-from measure_team import ALTERNATING, INDEX
+from index_study import STABLE, VARIANTS, report
+from measure_team import ALTERNATING, INDEX, TUNING
 from series import invoke, run
 from team_report import summarize
 from test_team_report import fixtures
@@ -24,7 +24,7 @@ class Index(unittest.TestCase):
                 mixed = noise.translate(bytes(i & 15 for i in range(256)))
                 frames = [noise, mixed, bytes(len(noise)), mixed]
                 batch.write_bytes(b"".join(frames))
-                for driver in ("stripes-smallindex", "stripes-alternating"):
+                for driver in ("stripes-smallindex", "stripes-alternating", "stripes-stable"):
                     calls = invoke(driver, dims, n, batch, len(frames), 1, inplace=True)
                     for source, (png, *_) in zip(frames, calls, strict=True):
                         raw.write_bytes(source)
@@ -43,6 +43,21 @@ class Index(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed output"):
                     summarize(dict(r, bytes=90) if r["driver"] == "inplace-packed" and r["threads"] == 8
                               else r for r in rows)
+
+    def test_twelve_times_requires_both_thresholds(self):
+        rows = [dict(r, cpu_ns=1000, ns=1_200_000 if r["threads"] == 1 else 100_000)
+                for r in fixtures(TUNING)]
+        for r in rows:
+            if r["driver"] == "inplace-stable" and r["threads"] == 8:
+                r["ns"] += int(r["image"] == "kodim01")
+                r["bytes"] += int(r["image"] == "kodim02")
+        out = StringIO()
+        with redirect_stdout(out):
+            summarize(rows)
+        line = next(s for s in out.getvalue().splitlines() if s.startswith("| inplace-stable | 8 |"))
+        self.assertIn("| 23 | 22 |", line)
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "incomplete"):
+            report([], [], STABLE)
 
     def test_corpus_report_distinguishes_index_changes(self):
         ref = dict(group="photos", image="test", input_sha256="a", output_sha256="png",
