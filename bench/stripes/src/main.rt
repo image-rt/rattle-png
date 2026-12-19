@@ -13,6 +13,7 @@ struct Piece {
     stream: Vec<u8>,
     size: usize,
     adler: u32,
+    crc: u32,
 }
 
 // Every stripe can read the preceding raw row directly, even at a split.
@@ -43,7 +44,8 @@ fn piece(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize) -> 
     };
     assert!(used <= stream.len());
     stream.truncate(used);
-    Piece { stream, size, adler: checksum::adler32(&filtered) }
+    let crc = if start == 0 && last { 0 } else { png::crc32(png::crc32(0, b"IDAT"), &stream) };
+    Piece { stream, size, crc, adler: checksum::adler32(&filtered) }
 }
 
 fn split(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, workers: usize) -> Vec<Piece> {
@@ -81,16 +83,37 @@ fn encode(w: u32, h: u32, c: u8, input: &[u8], workers: usize) -> Vec<u8> {
     assert!(input.len() + h as usize <= 268435456);
     assert!(row.checked_mul(h as usize) == Some(input.len()));
     let pieces = split(input, row, c as usize, 0, input.len(), workers.min(h as usize));
-    let mut z = Vec::new();
-    z.extend_from_slice(&[0x78, 0x9c]);
+    if pieces.len() == 1 {
+        let part = &pieces[0];
+        let mut z = Vec::new();
+        z.extend_from_slice(&[0x78, 0x9c]);
+        z.extend_from_slice(&part.stream);
+        z.extend_from_slice(&part.adler.to_be_bytes());
+        assert!(z.len() < 2147483648);
+        return frame::wrap(w, h, c, &z);
+    }
+
+    // Signature, IHDR, IEND and two short IDATs for the zlib header and trailer.
+    let mut total = 75usize;
+    for part in &pieces {
+        total = total.checked_add(part.stream.len() + 12).unwrap();
+    }
+    let mut out = Vec::with_capacity(total);
+    frame::begin(&mut out, w, h, c);
+    frame::chunk(&mut out, b"IDAT", &[0x78, 0x9c]);
     let mut adler = 1;
     for part in pieces {
-        z.extend_from_slice(&part.stream);
+        assert!(part.stream.len() < 2147483648);
+        out.extend_from_slice(&(part.stream.len() as u32).to_be_bytes());
+        out.extend_from_slice(b"IDAT");
+        out.extend_from_slice(&part.stream);
+        out.extend_from_slice(&part.crc.to_be_bytes());
         adler = combine(adler, part.adler, part.size);
     }
-    z.extend_from_slice(&adler.to_be_bytes());
-    assert!(z.len() < 2147483648);
-    frame::wrap(w, h, c, &z)
+    frame::chunk(&mut out, b"IDAT", &adler.to_be_bytes());
+    frame::chunk(&mut out, b"IEND", b"");
+    assert!(out.len() == total);
+    out
 }
 
 #[unconfined]
