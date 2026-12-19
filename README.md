@@ -274,6 +274,13 @@ and had lower P95 latency. PNGs were byte-identical. Peak RSS reached
 8,136 KiB in stress tests. Under contention the new build reached
 2.66× over v0.1.0 in a separate 96-round comparison.
 
+[Moving two stripe boundaries](bench/results/shift.md) brought all
+24 Kodak images above 12× in one of ten sweeps. That sweep reached
+14.41× over warmed v0.1.0 with an eight-row shift and 14.29× with
+fixed cuts. Across all 240 rounds the fastest policy reached 6.63×
+and increased P95 latency. The three shift budgets kept all 52
+tuning images within 1% growth and peaked at 8,180 KiB or less.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

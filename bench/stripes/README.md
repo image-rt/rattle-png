@@ -826,3 +826,52 @@ taskset -c 0-15 python3 bench/stripes/index_study.py --probes \
 taskset -c 0-15 python3 bench/stripes/cost_study.py --probes --rounds 8 \
     --photos /path/to/kodak > .work/probes-hw.csv
 ```
+
+## Shifting the first two stripe boundaries
+
+The [shift experiment](../results/shift.md) starts from Narrow. Its
+[driver patch](lanes/shift.patch) reuses the existing vertical
+difference sampler. Within each original stripe the driver samples
+a byte every 511 bytes and compares it with the byte one row below.
+An absolute difference greater than one counts as active. It tests
+the next two stripes only if less than one sixth of the first stripe
+is active. Both neighbors must have active fractions of at least
+one sixth and less than two fifths.
+
+An eligible first stripe takes up to 8, 12 or 16 rows. The second
+cut advances by half the actual shift, rounded down. Only the first
+worker gets extra input space. The second worker slides data into
+the space left by the rows it gave away. On every frame the caller
+starts with the same nominal partition. It restores the PNG predictor
+row and DEFLATE dictionary before dispatch.
+
+The transfer is limited to a quarter of the nominal height and must
+leave room for the 4 KiB overlap and its preceding row. It is disabled
+with fewer than three stripes or without enough history. Rattle checks
+the returned shift against the margin. The negative build increases
+the shift by one. Serial stripe comparison, independent pixel decoding
+and repeated frame transitions test the complete protocol.
+
+Use the same prerequisites and JPEG directories as the match probe
+study. From the repository root in Bash, run
+
+```sh
+python3 bench/stripes/build.py --probe narrow
+python3 bench/stripes/build.py --shift --check-proof
+python3 bench/stripes/test_shift.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+for n in 1 2 3; do
+    taskset -c 0-15 python3 bench/stripes/index_study.py --shifts "${inputs[@]}" > ".work/shift-sizes$n.csv"
+done
+python3 bench/stripes/shift_study.py "${inputs[@]}" > .work/shift-repeated.csv
+for seed in 8200 8201 8202 8203 8204 8205 8206 8207 8208 8209; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --shifts --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/shift-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/rank_study.py --narrow \
+    --photos /path/to/kodak > .work/shift-rank-narrow.csv
+for n in 8 12 16; do
+    taskset -c 0-15 python3 bench/stripes/rank_study.py --shift "$n" \
+        --photos /path/to/kodak > ".work/shift-rank-$n.csv"
+done
+```
