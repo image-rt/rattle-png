@@ -1,0 +1,32 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -305,19 +305,22 @@
+         // adjacent step before deciding whether to consume a literal.
+         let second = steps[at + 1 - from];
+         let one = (step & 0x1ff == 1) as u32;
+-        blocks.literal_if(data[at], one);
+-        at += one as usize;
++        // Leave the cursor and token queue untouched until both steps
++        // are confirmed. On failure follow replays the leading literal.
++        let next = at + one as usize;
+         step = if one == 1 { second } else { step };
+         if step & 0x1fd == 0 { break; }
+         let (len, distance) = ((step & 0x1ff) as usize, (step >> 16 & 0x7fff) as usize + 1);
+         // Prefetch the next step, but validate only the step we consume.
+         // An unusable successor will be handled on the next iteration.
+-        step = steps[at + len - from];
++        step = steps[next + len - from];
+         // Earlier parts may have less than a full history window.
+-        if distance > at || !holds(data, at, distance, len) {
++        if distance > next || !holds(data, next, distance, len) {
+             break;
+         }
+-        blocks.either(data[at], distance, len);
++        blocks.literal_if(data[at], one);
++        blocks.either(data[next], distance, len);
++        at = next;
+         at += len;
+     }
+     at

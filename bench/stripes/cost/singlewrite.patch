@@ -1,0 +1,205 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -36,8 +36,31 @@
+     let mut sink = Sink::new(out, 0);
+     write_stored(input, 0, input.len(), true, &mut sink);
+     sink.align();
+     sink.finish()
++}
++
++ghost { from native.List use set };
++
++/// An absent leading literal shares its slot with the second token.
++#[inline(always)]
++fn put_group(tokens: &mut [u32], pos: usize, head: u8, more: usize, token: u32)
++    requires { (pos + 1 < length tokens.old) × (more ≤ 1) }
++    ensures { tokens.new ≡ set (set tokens.old pos head) (pos + more) token }
++{
++    tokens[pos] = head as u32;
++    tokens[pos + more] = token;
++}
++
++/// The ordinary token contributes one near symbol. Only matches count a distance.
++#[inline(always)]
++fn tally(token: u32, near: usize, len: usize) -> (usize, u32)
++    requires { (257 ≤ near) × (near ≤ 285) × (len < 3 → token < 256) × (3 ≤ len → 286 ≤ token) }
++    ensures symbol { result.0 ≤ 285 }
++    ensures literal { len < 3 → (result.0 ≡ token) × (result.1 ≡ 0) }
++    ensures repeat { 3 ≤ len → (result.0 ≡ near) × (result.1 ≡ 1) }
++{
++    (near.min(token as usize), (len >= 3) as u32)
+ }
+
+ /// A stream for `input` that is being written. The blocks so far stand for the bytes up to `from`, and
+ /// the tokens that wait for those after.
+@@ -271,30 +294,25 @@
+         self.see(near, 1);
+         self.see(NEAR + far, 1);
+     }
+
+-    /// A literal if `len` is 1 and else a match. It works out both and then selects, so it needs no jump.
+-    #[inline(always)]
+-    pub fn either(&mut self, byte: u8, distance: usize, len: usize)
+-        requires room { (0 < self.old.room) × (1 ≤ distance) × (distance ≤ 32768) × (len ≤ 258) }
+-        requires literal { len < 3 → (len ≡ 1) × (specs.get_elem? self.old.input self.old.at ≡ Some byte) }
+-        requires repeat { 3 ≤ len → specs.IsMatch self.old.input self.old.at distance len }
+-        ensures kept { specs.Keeps self.old self.new }
+-        ensures moves { (self.new.at ≡ self.old.at + len) × (self.new.room + 1 ≡ self.old.room) }
+-    {
+-        // The remainder keeps a match's length, and makes 1 a length too.
+-        let (near, far) = (
+-            257 + length_symbol((len + 253) % 256 + 3),
+-            distance_symbol(distance),
+-        );
+-        let repeat = (len + 253 + (distance - 1) * 512 + (far + 1) * 0x100_0000) as u32;
+-        let token = if len < 3 { byte as u32 } else { repeat };
+-        self.push(token);
+-        // A literal's token is below every length symbol, and a match's is above.
+-        self.see(near.min(token as usize), 1);
+-        self.see(NEAR + far, (len >= 3) as u32);
+-    }
+-
++    #[inline(always)]
++    fn push_group(&mut self, head: u8, more: usize, token: u32)
++        requires room { (1 < self.old.room) × (more ≤ 1) }
++        requires head { specs.get_elem? self.old.input self.old.at ≡ Some head }
++        requires next { specs.IsToken token × specs.IsAt self.old.input (self.old.at + more) (specs.item token) }
++        ensures kept { specs.Keeps self.old self.new }
++        ensures moves {
++            (self.new.at ≡ self.old.at + more + specs.width (specs.item token))
++            × (self.new.room + 1 + more ≡ self.old.room)
++        }
++    {
++        let count = self.count;
++        put_group(&mut self.tokens, count, head, more, token);
++        self.count = count + (1 + more);
++    }
++
++    /// Emit one optional literal followed by a literal or a verified match.
+     #[inline(always)]
+     pub fn group(&mut self, head: u8, more: u32, byte: u8, distance: usize, len: usize)
+         requires room { (1 < self.old.room) × (more ≤ 1) × (1 ≤ distance) × (distance ≤ 32768) × (len ≤ 258) }
+         requires head { specs.get_elem? self.old.input self.old.at ≡ Some head }
+@@ -302,10 +320,19 @@
+         requires repeat { 3 ≤ len → specs.IsMatch self.old.input (self.old.at + more) distance len }
+         ensures kept { specs.Keeps self.old self.new }
+         ensures moves { (self.new.at ≡ self.old.at + more + len) × (self.new.room + 1 + more ≡ self.old.room) }
+     {
+-        self.push_if(head, more as usize);
+-        self.either(byte, distance, len);
++        // The remainder keeps a match's length, and makes 1 a length too.
++        let (near, far) = (
++            257 + length_symbol((len + 253) % 256 + 3),
++            distance_symbol(distance),
++        );
++        let repeat = (len + 253 + (distance - 1) * 512 + (far + 1) * 0x100_0000) as u32;
++        let token = if len < 3 { byte as u32 } else { repeat };
++        self.push_group(head, more as usize, token);
++        let (symbol, matches) = tally(token, near, len);
++        self.see(symbol, 1);
++        self.see(NEAR + far, matches);
+         self.see(head as usize, more);
+     }
+
+     /// How often each symbol was seen so far, modulo 2^32. Those of distances start at `NEAR`.
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/blocks/proofs/Blocks.antt
++++ b/blocks/proofs/Blocks.antt
+@@ -21,9 +21,11 @@
+     impl-Blocks-a-run-returns-clause-moves-goal, impl-Blocks-a-repeat-at-push-requires-clause-room,
+     impl-Blocks-a-repeat-push-requires-clause-next-goal,
+     impl-Blocks-a-repeat-returns-clause-moves-goal,
+-    impl-Blocks-a-either-at-push-requires-clause-room,
+-    impl-Blocks-a-either-push-requires-clause-next-goal,
+-    impl-Blocks-a-either-returns-clause-moves-goal, impl-Blocks-a-finish-finish-requires-goal,
++    impl-Blocks-a-push_group-at-invariant_of-self, impl-Blocks-a-push_group-invariant_of-self-goal,
++    impl-Blocks-a-push_group-returns-clause-moves-goal,
++    impl-Blocks-a-group-at-push_group-requires-clause-room,
++    impl-Blocks-a-group-push_group-requires-clause-next-goal, impl-Blocks-a-group-returns-clause-moves-goal,
++    impl-Blocks-a-finish-finish-requires-goal,
+     impl-Blocks-a-finish-returns-goal, store-write_stored-requires-clause-open-goal,
+     store-finish-requires-goal, store-returns-goal, impl-Blocks-a-write_rest-invariant_of-self-goal,
+     impl-Blocks-a-write_rest-returns-clause-room-goal, write_parts-at-span-requires,
+@@ -37,7 +39,7 @@
+     Decodes, IsAt, Progress, Stream, Walks, at, copy, deflate_bound, get_elem?, item, one, span,
+     token, two, width
+ from Rattle.lemmas.specs.Base use
+-    ap, drop, get_or-chunk, inl, inr, length, lengths, refl, some, subst, take, take-length, true, false,
++    ap, drop, get_or-chunk, inl, inr, length, lengths, refl, set, some, subst, take, take-length, true, false,
+     ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌∙◌, ◌≡◌, ◌≤◌
+ from Rattle.lemmas.specs.Paste use get_or-paste_at, paste, take-paste_below
+ from native.List use get_elem?-eq-get_or
+@@ -227,9 +229,46 @@
+ impl-Blocks-a-repeat-returns-clause-moves known =
+     grind_qf (repeat_token known.at-push-requires-clause-room).2
+
+-either_token : (known : impl-Blocks-a-either-at-push-requires-clause-room)
+-    → let a = known.args in Stands a.self.old.input a.self.old.at known.if-len-lt3.token a.len
+-either_token known =
++-- Write the leading literal conditionally, then the ordinary token at
++-- the resulting cursor. The second store overwrites the first when more is zero.
++grouped : (known : impl-Blocks-a-push_group-at-invariant_of-self)
++    → let f = known.fields_of-self in
++      let a = known.args in
++      let now = take (f.count + (1 + a.more)) known.borrow-deref_mut.new in
++      Walks f.input.now f.from now
++      × (span now ≡ span (take f.count f.tokens) + a.more + width (item a.token))
++grouped known =
++    let f = known.fields_of-self in
++    let a = known.args in
++    let middle = set f.tokens f.count a.head in
++    let prefix = walk_maybe f.input.now f.from f.count a.more a.head f.tokens
++          grind_qf known.requires.room.1 known.invariant_of-self.waiting
++          λ _. subst (λ (p : Progress). Stands p.input p.at a.head 1) f.is
++            (stands a.self.old.input a.self.old.at _ (one a.head) refl known.ranges.head known.requires.head) in
++    let next : Stands f.input.now (f.from + span (take (f.count + a.more) middle)) a.token (width (item a.token)) =
++          subst (λ i. Stands f.input.now i a.token (width (item a.token)))
++            (omega prefix.1)
++            (subst (λ (p : Progress). Stands p.input (p.at + a.more) a.token (width (item a.token)))
++              f.is (known.requires.next.0, known.requires.next.1, refl)) in
++    let done = walk_on f.input.now f.from (f.count + a.more) (f.count + (1 + a.more))
++          a.token _ middle (grind (lengths)) omega prefix.0 next in
++    let new : known.borrow-deref_mut.new ≡ set middle (f.count + a.more) a.token = grind_qf in
++    rw new (done.0, omega (done.1, prefix.1))
++
++pub impl-Blocks-a-push_group-invariant_of-self : impl-Blocks-a-push_group-invariant_of-self-goal
++impl-Blocks-a-push_group-invariant_of-self known = record {
++  room = grind_qf;
++  waiting = (grouped known).0;
++  written = known.invariant_of-self.written;
++}
++
++pub impl-Blocks-a-push_group-returns-clause-moves : impl-Blocks-a-push_group-returns-clause-moves-goal
++impl-Blocks-a-push_group-returns-clause-moves known =
++    grind_qf (grouped known.at-overflow_add-count).1
++
++group_token : (known : impl-Blocks-a-group-at-push_group-requires-clause-room)
++    → let a = known.args in Stands a.self.old.input (a.self.old.at + a.more) known.if-len-lt3.token a.len
++group_token known =
+     let a = known.args in
+     let far = known.distance_symbol in
+     elim known.if-len-lt3.branch [
+@@ -243,14 +282,14 @@
+             (next.long.0, next.long.1, far.ensures.bound, far.ensures.holds) next
+     ]
+
+-pub impl-Blocks-a-either-push-requires-clause-next :
+-    impl-Blocks-a-either-push-requires-clause-next-goal
+-impl-Blocks-a-either-push-requires-clause-next known =
+-    ((either_token known).0, (either_token known).1)
+-
+-pub impl-Blocks-a-either-returns-clause-moves : impl-Blocks-a-either-returns-clause-moves-goal
+-impl-Blocks-a-either-returns-clause-moves known =
+-    grind_qf (either_token known.at-push-requires-clause-room).2
++pub impl-Blocks-a-group-push_group-requires-clause-next :
++    impl-Blocks-a-group-push_group-requires-clause-next-goal
++impl-Blocks-a-group-push_group-requires-clause-next known =
++    ((group_token known).0, (group_token known).1)
++
++pub impl-Blocks-a-group-returns-clause-moves : impl-Blocks-a-group-returns-clause-moves-goal
++impl-Blocks-a-group-returns-clause-moves known =
++    grind_qf (group_token known.at-push_group-requires-clause-room).2
+
+ pub impl-Blocks-a-finish-finish-requires : impl-Blocks-a-finish-finish-requires-goal
+ impl-Blocks-a-finish-finish-requires known =

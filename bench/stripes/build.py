@@ -103,19 +103,43 @@ def check_final_flag(folder, bazel):
     print("Rejected premature BFINAL in the stripe proof")
 
 
-def check_loop_bound(folder, bazel, flags, mode):
+def check_writes(folder, bazel, flags):
+    """A wrong slot can be in bounds. A wrong symbol can also be in range."""
+    path = folder / "blocks/src/lib.rt"
+    original = path.read_text()
+    for function, marker, replacement, message in (
+        ("put_group", "tokens[pos + more] = token;", "tokens[pos + 1] = token;",
+         "Rejected leaving a phantom literal when the leading slot is unused"),
+        ("tally", "(near.min(token as usize), (len >= 3) as u32)", "(near, (len >= 3) as u32)",
+         "Rejected counting a literal as a match length"),
+    ):
+        if original.count(marker) != 1:
+            raise RuntimeError("missing grouped write mutation target")
+        path.write_text(original.replace(marker, replacement))
+        try:
+            result = subprocess.run([bazel, "build", *flags, f"//{folder}/blocks"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if result.returncode == 0 or f"error: `{function}` has goals" not in result.stdout:
+                raise RuntimeError(result.stdout)
+        finally:
+            path.write_text(original)
+        print(message)
+
+
+def check_loop_bound(folder, bazel, flags, mode, *, deferred=False):
     """Mutate a selector or planner bound and require a failed proof."""
     if mode in ("late", "late-limit", "late-early"):
         path = folder / "deflate/src/planned.rt"
         function = "planned-hurry"
+        cursor = "next" if deferred else "at"
         if mode == "late":
-            marker, replacement = "step = steps[at + len - from];", "step = steps[at - from];"
+            marker, replacement = f"step = steps[{cursor} + len - from];", "step = steps[at - from];"
             message = "Rejected reusing a stale plan word after advancing"
         elif mode == "late-limit":
             marker, replacement = "let last = stop.saturating_sub(1);", "let last = stop;"
             message = "Rejected a two-token step at the final reserved byte"
         else:
-            marker, replacement = "if distance > at || !holds", "if !holds"
+            marker, replacement = f"if distance > {cursor} || !holds", "if !holds"
             message = "Rejected a match before the beginning of the input"
     elif mode == "carry32":
         path = folder / "deflate/src/wide_plan.rt"
@@ -377,6 +401,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--writes", choices=("delay", "group", "groupcache", "singlewrite"),
+                      help="defer the leading literal and combine token writes on Late Both")
     mode.add_argument("--tokens", choices=("late", "late-limit", "late-early", "late-both"),
                       help="delay checking the next plan word in Lead Fast")
     mode.add_argument("--carry", choices=("splitmin", "splitcmp", "carry32"),
@@ -423,6 +449,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.writes:
+            args.tokens = "late-both"
         if args.carry or args.tokens:
             args.emission = "lead-fast"
         minimum = args.combined in ("min4", "lead-min4")
@@ -559,6 +587,16 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "cost" / f"{patch}.patch"], check=True)
             binary = "stripes-" + args.tokens
+        if args.writes:
+            writes = ["delay"]
+            if args.writes != "delay":
+                writes.append("group")
+            if args.writes in ("groupcache", "singlewrite"):
+                writes.append(args.writes)
+            for patch in writes:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "cost" / f"{patch}.patch"], check=True)
+            binary = "stripes-" + args.writes
         if args.carry:
             subprocess.run(["git", "apply", "--directory", folder,
                             HERE / "layout" / f"{args.carry}.patch"], check=True)
@@ -606,9 +644,11 @@ def main():
                 check_loop_bound(folder, bazel, flags, "carry32")
             if minimum:
                 check_loop_bound(folder, bazel, flags, "min4")
+            if args.writes == "singlewrite":
+                check_writes(folder, bazel, flags)
             if args.tokens:
                 for change in token_patches:
-                    check_loop_bound(folder, bazel, flags, change)
+                    check_loop_bound(folder, bazel, flags, change, deferred=bool(args.writes))
             if args.emission and args.tokens not in ("late-limit", "late-both"):
                 for change in emission:
                     check_loop_bound(folder, bazel, flags, change)

@@ -1,0 +1,27 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -155,8 +155,9 @@
+             (self.new.at ≡ self.old.at + specs.width (specs.item token)) × (self.new.room + 1 ≡ self.old.room)
+         }
+     {
+-        self.tokens[self.count] = token;
+-        self.count += 1;
++        let count = self.count;
++        self.tokens[count] = token;
++        self.count = count + 1;
+     }
+
+     #[inline(always)]
+@@ -198,8 +199,9 @@
+         ensures kept { specs.Keeps self.old self.new }
+         ensures moves { (self.new.at ≡ self.old.at + more) × (self.new.room + more ≡ self.old.room) }
+     {
+-        self.tokens[self.count] = byte as u32;
+-        self.count += more;
++        let count = self.count;
++        self.tokens[count] = byte as u32;
++        self.count = count + more;
+     }
+
+     /// The first `len` of the next 16 bytes as literals, with no branch. It leaves them for `see_all` to count.

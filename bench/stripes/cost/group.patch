@@ -1,0 +1,38 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -318,8 +318,7 @@
+         if distance > next || !holds(data, next, distance, len) {
+             break;
+         }
+-        blocks.literal_if(data[at], one);
+-        blocks.either(data[next], distance, len);
++        blocks.group(data[at], one, data[next], distance, len);
+         at = next;
+         at += len;
+     }
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -292,6 +292,20 @@
+         // A literal's token is below every length symbol, and a match's is above.
+         self.see(near.min(token as usize), 1);
+         self.see(NEAR + far, (len >= 3) as u32);
++    }
++
++    #[inline(always)]
++    pub fn group(&mut self, head: u8, more: u32, byte: u8, distance: usize, len: usize)
++        requires room { (1 < self.old.room) × (more ≤ 1) × (1 ≤ distance) × (distance ≤ 32768) × (len ≤ 258) }
++        requires head { specs.get_elem? self.old.input self.old.at ≡ Some head }
++        requires literal { len < 3 → (len ≡ 1) × (specs.get_elem? self.old.input (self.old.at + more) ≡ Some byte) }
++        requires repeat { 3 ≤ len → specs.IsMatch self.old.input (self.old.at + more) distance len }
++        ensures kept { specs.Keeps self.old self.new }
++        ensures moves { (self.new.at ≡ self.old.at + more + len) × (self.new.room + 1 + more ≡ self.old.room) }
++    {
++        self.push_if(head, more as usize);
++        self.either(byte, distance, len);
++        self.see(head as usize, more);
+     }
+
+     /// How often each symbol was seen so far, modulo 2^32. Those of distances start at `NEAR`.
