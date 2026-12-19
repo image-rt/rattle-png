@@ -3,7 +3,10 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from measure_team import AFFINITY, BALANCED, BUDGET, HISTORY, INPLACE, KEYS, MEMORY, PHOTOS, STANDARD, binary, command
+from measure_team import (
+    AFFINITY, BALANCED, BUDGET, HISTORY, INPLACE, KEYS, MAJORITY, MEMORY,
+    PHOTOS, STANDARD, binary, command,
+)
 from team_report import pool, summarize
 
 
@@ -89,6 +92,14 @@ class Report(unittest.TestCase):
                 row["output_sha256"] = "different"
         with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "changed output"):
             summarize(rows)
+
+    def test_majority_requires_both_profiles(self):
+        self.assertEqual(command(binary("inplace-majority4")), ("stripes-majority", (4096,)))
+        rows = list(fixtures(MAJORITY))
+        with redirect_stdout(StringIO()):
+            summarize(rows)
+            with self.assertRaises(ValueError):
+                summarize(r for r in rows if r["driver"] != "inplace-history4")
 
     def test_history_uses_distinct_window_lengths(self):
         rows = list(fixtures(HISTORY))

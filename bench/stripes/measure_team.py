@@ -37,6 +37,9 @@ INPLACE = {"inplace": WARM[:2] + [
 HISTORY = {"history": WARM[:2] + [
     (f"inplace-history{k}", n) for n in (6, 7) for k in (0, 4, 8, 16, 32)
 ]}
+MAJORITY = {"majority": WARM[:2] + [
+    (f"inplace-{profile}{k}", 7) for k in (0, 4, 8) for profile in ("history", "majority")
+]}
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
 MASKS = {"cpu0-15": range(16), "cpu0-7": range(8), "cpu8-15": range(8, 16),
@@ -53,8 +56,9 @@ def binary(driver):
 
 
 def command(name):
-    if name.startswith("stripes-history"):
-        return "stripes-history", (int(name.removeprefix("stripes-history")) * 1024,)
+    for exe in ("stripes-history", "stripes-majority"):
+        if name.startswith(exe):
+            return exe, (int(name.removeprefix(exe)) * 1024,)
     return name, ()
 
 
@@ -137,6 +141,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--majority", action="store_const", const=MAJORITY, dest="variants",
+                       help="pair both match-key selectors with 0, 4 or 8 KiB of history")
     study.add_argument("--history", action="store_const", const=HISTORY, dest="variants",
                        help="measure several lengths of cross-stripe history")
     study.add_argument("--inplace", action="store_const", const=INPLACE, dest="variants",
