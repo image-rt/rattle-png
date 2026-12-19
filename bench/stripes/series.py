@@ -95,7 +95,8 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
     diagnostics = {"stripes-lanes": 1 + workers, "stripes-handoff": 2 + 2 * workers}
     if driver in ("stripes-stable", "stripes-narrow", "stripes-shift",
                   "stripes-whole", "stripes-whole4", "stripes-smooth", "stripes-shift4", "stripes-rebate",
-                  "stripes-lead-fast", "stripes-lead-tail", "stripes-lead-both"):
+                  "stripes-lead-fast", "stripes-lead-tail", "stripes-lead-both",
+                  "stripes-lead-shift4", "stripes-min4", "stripes-lead-min4"):
         diagnostics[driver] = 2 + 2 * workers
     mode = extra[0] if extra else 0
     if driver == "stripes-dispatch":

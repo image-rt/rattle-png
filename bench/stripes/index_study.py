@@ -10,8 +10,8 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES, RECOVERY_DRIVERS, SHORTEN_DRIVERS,
-    SHIFT_BUILDS, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
+    COMBINED_DRIVERS, DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
+    RECOVERY_DRIVERS, SHORTEN_DRIVERS, SHIFT_BUILDS, SHIFT_IDENTICAL, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
 )
 from series import invoke, run
 from team_report import read
@@ -87,7 +87,7 @@ def report(rows, reference, variants=VARIANTS):
         policy = "stable" if driver in PROBE_BINARIES else driver
         if driver == "stripes-whole4":
             policy = "stripes-whole"
-        if driver in SCHEDULES or driver in EMISSION_DRIVERS or driver == "stripes-shift4":
+        if driver in SCHEDULES or driver in SHIFT_IDENTICAL:
             policy = "stripes-shift8"
         key = r["shape"], source, n, "full" if full else policy
         if outputs.setdefault(key, output) != output:
@@ -116,6 +116,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--combined", action="store_true", help="check all planner and token loop pairs")
     mode.add_argument("--emission", action="store_true", help="require identical PNGs across token loops")
     mode.add_argument("--recovery", action="store_true", help="check recovery drivers against Shift 8")
     mode.add_argument("--shortening", action="store_true", help="compare full and shortened wide matches")
@@ -128,6 +129,8 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
+    if args.combined:
+        variants = [(d, 8) for d in COMBINED_DRIVERS]
     if args.emission:
         variants = [(d, 8) for d in EMISSION_DRIVERS]
     if args.recovery:

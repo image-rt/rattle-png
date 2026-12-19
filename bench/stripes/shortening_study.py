@@ -11,7 +11,7 @@ import tempfile
 
 from history_study import images
 from key_study import parts
-from measure_team import EMISSION_DRIVERS, command
+from measure_team import COMBINED_DRIVERS, EMISSION_DRIVERS, command
 from series import invoke, run
 from shift_study import repeated
 from team_report import pool, read, summarize
@@ -153,7 +153,7 @@ def related(dims, raw, mirrored):
         yield "mirrored", mirror(dims, raw)
 
 
-def check_emission(folder, inputs, reference):
+def check_emission(folder, inputs, reference, drivers=EMISSION_DRIVERS):
     """Compare persistent token loops to each other and the archived Shift 8 PNGs."""
     remaining = {}
     for row in reference:
@@ -167,7 +167,7 @@ def check_emission(folder, inputs, reference):
         frames = list(related(dims, raw, True))
         batch.write_bytes(b"".join(pixels for _, pixels in frames))
         expected = None
-        for driver in EMISSION_DRIVERS:
+        for driver in drivers:
             exe, args = command(driver)
             results = invoke(exe, dims, 8, batch, len(frames), *args, inplace=True)
             encoded = [r[0] for r in results]
@@ -192,14 +192,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--recovery", action="store_true")
+    mode.add_argument("--combined", action="store_true", help="replay Shift 8 with paired planner builds")
     mode.add_argument("--emission", action="store_true", help="replay archived Shift 8 inputs and digests")
     parser.add_argument("--report")
     parser.add_argument("--timings", nargs="+", help="group matched CPU observations by stripe decisions")
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
-    if args.emission and args.report:
-        parser.error("--emission requires the source images and uses the archived reference")
+    if (args.emission or args.combined) and args.report:
+        parser.error("replay requires the source images and uses the archived reference")
     if args.report:
         rows = list(read(args.report))
         report(rows, args.recovery)
@@ -211,10 +212,11 @@ def main():
     if not all((args.photos, args.extra, args.unseen)):
         parser.error("supply all image directories")
     inputs = images(args.photos, args.extra, args.unseen)
-    if args.emission:
+    if args.emission or args.combined:
+        drivers = COMBINED_DRIVERS if args.combined else EMISSION_DRIVERS
         reference = Path(__file__).resolve().parents[1] / "results/recovery-choices.csv.gz"
         with tempfile.TemporaryDirectory() as tmp:
-            print(check_emission(Path(tmp), inputs, read(str(reference))), "identical Shift 8 PNGs per build")
+            print(check_emission(Path(tmp), inputs, read(str(reference)), drivers), "identical Shift 8 PNGs per build")
         return
     drivers = (*RECOVERY_PATHS, "undiscounted") if args.recovery else DRIVERS
     writer = csv.writer(sys.stdout, lineterminator="\n")

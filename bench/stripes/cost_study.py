@@ -13,8 +13,8 @@ import sys
 import tempfile
 
 from measure_team import (
-    COST, COST_BINARIES, DISPATCH, EMISSION, EMISSION_DRIVERS, LAYOUT, LAYOUT_BINARIES, PHOTOS,
-    POOLS, PROBES, PROBE_BINARIES,
+    COMBINED, COMBINED_DRIVERS, COST, COST_BINARIES, DISPATCH, EMISSION, EMISSION_DRIVERS,
+    LAYOUT, LAYOUT_BINARIES, PHOTOS, POOLS, PROBES, PROBE_BINARIES,
     RECOVERY, RECOVERY_DRIVERS, SHIFT_GROUPS, SHIFTS, SHORTEN_DRIVERS, SHORTENING,
     SUFFIX, SUFFIX_BINARIES, command, order, run,
 )
@@ -113,6 +113,15 @@ def windows(sweeps, study=COST):
                 samples[metric, block, r["driver"]][r["image"]].append(int(r[metric]))
     total = max(int(r["round"]) for r in rows) // width
     print(total, "paired rotations of", width, "rounds each")
+    comparisons = [(drivers[2], d) for d in drivers[3:]]
+    if study == COMBINED:
+        # Compare emission within each planner, then each planning
+        # change while holding the token loop fixed.
+        base, fast, grouped, grouped_fast, minimum, minimum_fast = drivers[2:]
+        comparisons.extend([(grouped, grouped_fast), (minimum, minimum_fast),
+                            (fast, grouped_fast), (grouped, minimum),
+                            (grouped_fast, minimum_fast), (fast, minimum_fast)])
+        print("control", end=" ")
     print("driver metric faster median_change min_change max_change")
     for metric in ("ns", "cpu_ns", "p95_ns"):
         def costs(driver):
@@ -120,9 +129,11 @@ def windows(sweeps, study=COST):
                 return [p95(x for group in samples["ns", i, driver].values() for x in group)
                         for i in range(total)]
             return [mean(map(median, samples[metric, i, driver].values())) for i in range(total)]
-        control = costs(drivers[2])
-        for driver in drivers[3:]:
-            changes = [value / base - 1 for value, base in zip(costs(driver), control, strict=True)]
+        measured = {d: costs(d) for d in drivers[2:]}
+        for control, driver in comparisons:
+            changes = [value / ref - 1 for value, ref in zip(measured[driver], measured[control], strict=True)]
+            if study == COMBINED:
+                print(control, end=" ")
             print(driver, metric, sum(d < 0 for d in changes), f"{median(changes):+.2%}",
                   f"{min(changes):+.2%}", f"{max(changes):+.2%}")
 
@@ -134,6 +145,7 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--combined", action="store_true", help="compare planners and token loops")
     study.add_argument("--emission", action="store_true", help="compare leading literals in token loops")
     study.add_argument("--recovery", action="store_true", help="compare four-position cover checks")
     study.add_argument("--shortening", action="store_true", help="compare wide match alternatives")
@@ -150,6 +162,8 @@ def main():
     if args.rounds < 1:
         parser.error("need positive rounds")
     drivers = LAYOUT_DRIVERS if args.layout else SUFFIX_DRIVERS if args.suffix else DRIVERS
+    if args.combined:
+        drivers = COMBINED_DRIVERS
     if args.emission:
         drivers = EMISSION_DRIVERS
     if args.recovery:
@@ -177,6 +191,8 @@ def main():
             matrix = SHIFTS if args.shifts else PROBES
         if args.dispatch:
             matrix = DISPATCH
+        if args.combined:
+            matrix = COMBINED
         if args.emission:
             matrix = EMISSION
         if args.recovery:
