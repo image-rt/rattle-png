@@ -39,7 +39,23 @@ def cpu_delta(before, after):
     return elapsed
 
 
-def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=False, cpu=False):
+def pin_workers(pid, cores, workers):
+    """Bind this child only, once all tasks have reached the first frame gate."""
+    tids = sorted(int(t.name) for t in Path(f"/proc/{pid}/task").iterdir())
+    if len(tids) != workers or pid not in tids or len(cores) != workers or len(set(cores)) != workers:
+        raise ValueError("expected one distinct core per worker")
+    if not set(cores) <= os.sched_getaffinity(pid):
+        raise ValueError("CPU assignment exceeds inherited affinity")
+    # Place the caller first even if Linux has recycled a lower thread ID.
+    tids.remove(pid)
+    for tid, core in zip([pid, *tids], cores, strict=True):
+        os.sched_setaffinity(tid, {core})
+        if os.sched_getaffinity(tid) != {core}:
+            raise ValueError("could not bind worker")
+
+
+def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=False,
+           cpu=False, cores=None):
     """Return PNG, latency and process RSS. CPU runs append an unscored trailer frame.
 
     The caller appends a copy of the priming image. Workers can exit as
@@ -54,21 +70,24 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
     if cpu and count < 2:
         raise ValueError("CPU measurements need a trailing frame")
     op = "inplace" if inplace else "recycle" if recycle else "team"
-    traced = driver == "stripes-lanes" and extra and extra[0] >= 10
+    workers = min(arg, h) if driver.startswith("stripes-") else 1
+    diagnostics = {"stripes-lanes": 1 + workers, "stripes-handoff": 2 + 2 * workers}
+    fields = diagnostics.get(driver, 0) if extra and extra[0] >= 10 else 0
     cmd = [run.BUILD / driver, op, *map(str, dims), str(arg), str(size), source, *map(str, extra), str(count)]
     results = []
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, bufsize=0 if traced else -1) as proc:
+                          stderr=subprocess.PIPE, bufsize=0 if fields else -1) as proc:
         try:
             for i in range(count):
                 sample = cpu and i < count - 1
                 ready = run.marker(proc)
                 if ready != b"ready\n":
                     raise RuntimeError((cmd, ready))
+                if i == 0 and cores is not None:
+                    pin_workers(proc.pid, cores, workers)
                 base = run.rss(proc.pid, "VmRSS")
                 if sample:
                     before = cpu_snapshot(proc.pid)
-                    workers = min(arg, h) if driver.startswith("stripes-") else 1
                     if len(before) != workers:
                         raise ValueError("expected all workers at dispatch")
                 proc.stdin.write(b"1")
@@ -76,7 +95,7 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
                 ns, length = map(int, run.marker(proc).split())
                 # Keep diagnostic timing separate from the regular protocol.
                 # Unbuffered lines avoid hiding markers from select().
-                detail = tuple(int(run.marker(proc)) for _ in range(1 + min(arg, h))) if traced else ()
+                detail = tuple(int(run.marker(proc)) for _ in range(fields))
                 if sample:
                     detail += (cpu_delta(before, cpu_snapshot(proc.pid)),)
                 peak = run.rss(proc.pid, "VmHWM")

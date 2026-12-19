@@ -1,0 +1,94 @@
+--- a/driver/src/team.rt
++++ b/driver/src/team.rt
+@@ -19,5 +19,5 @@
+ struct Team {
+     frames: Vec<Mutex<Frame>>,
+-    slots: Vec<Mutex<Option<(Piece, u128)>>>,
++    slots: Vec<[Mutex<Option<(Piece, u128, Option<Instant>)>>; 2]>,
+     gate: Barrier,
+     history: usize,
+@@ -93,5 +93,5 @@
+     assert!(size <= 268435456 && size + h as usize <= 268435456);
+     assert!(row.checked_mul(h as usize) == Some(size));
+-    assert!(workers > 0 && workers <= 16 && mode <= 15);
++    assert!(workers > 0 && workers <= 16 && (mode <= 1 || mode == 10 || mode == 11));
+     let n = workers.min(h as usize);
+     let (history, margin) = settings(row, h as usize, n, 0);
+@@ -101,7 +101,7 @@
+         frames.push(Mutex::new(Frame { pixels: Vec::new(), begin: 0, end: 0,
+                                        left: margin, right: margin, cost: 100 }));
+-        slots.push(Mutex::new(None));
+-    }
+-    let team = Team { history, margin, slots, gate: Barrier::new(n), frames, policy: 0, mask: mode };
++        slots.push([Mutex::new(None), Mutex::new(None)]);
++    }
++    let team = Team { history, margin, slots, gate: Barrier::new(n), frames, policy: mode, mask: 15 };
+     serve(&team, w, h, c, 0, size, 0, n, count, Some(file));
+ }
+@@ -139,5 +139,14 @@
+     let mut gate = [0u8; 1];
+     team.gate.wait();
+-    for _ in 0..count {
++    let handoff = team.policy % 10 == 1;
++    let trace = team.policy >= 10;
++    for turn in 0..count {
++        // Hold the result slot before dispatch. The caller can take it
++        // after release. A worker may reach the next dispatch immediately,
++        // so the next frame uses the other slot until the caller joins it.
++        assert!(lane < team.slots.len());
++        let bank = turn % 2;
++        let mut slot = team.slots[lane][bank].lock();
++        assert!(slot.is_none());
+         if let Some(reader) = &mut file {
+             for slot in &team.frames {
+@@ -154,5 +163,5 @@
+             route(team, row);
+         }
+-        let setup = if team.policy >= 10 { clock.elapsed().as_nanos() } else { 0 };
++        let setup = if trace { clock.elapsed().as_nanos() } else { 0 };
+         team.gate.wait();
+         let work = Instant::now();
+@@ -173,15 +182,22 @@
+             super::with_history(&data[row + offset..], history, lane == 0, file.is_some(), &mut workspace)
+         };
+-        let elapsed = if team.policy >= 10 { work.elapsed().as_nanos() } else { 0 };
+-        assert!(lane < team.slots.len());
+-        *team.slots[lane].lock() = Some((part, elapsed));
+-        team.gate.wait();
++        let elapsed = if trace { work.elapsed().as_nanos() } else { 0 };
++        *slot = Some((part, elapsed, if trace { Some(Instant::now()) } else { None }));
++        core::mem::drop(slot);
++        if !handoff {
++            team.gate.wait();
++        }
+         if file.is_some() {
+             let mut pieces = Vec::new();
+             let mut times = Vec::new();
+-            for slot in &team.slots {
+-                let (part, ns) = slot.lock().take().unwrap();
+-                if team.policy >= 10 { times.push(ns); }
++            for pair in &team.slots {
++                let (part, ns, stop) = pair[bank].lock().take().unwrap();
++                if trace { times.push((ns, stop.unwrap())); }
+                 pieces.push(part);
++            }
++            let collected = if trace { clock.elapsed().as_nanos() } else { 0 };
++            let mut spans = Vec::new();
++            for (ns, stop) in times {
++                spans.push((ns, stop.elapsed().as_nanos()));
+             }
+             let storage = std::mem::replace(&mut team.frames[lane].lock().pixels, Vec::new());
+@@ -191,7 +207,11 @@
+             let duration = clock.elapsed();
+             eprintln!("{} {}", duration.as_nanos(), used);
+-            if team.policy >= 10 {
++            if trace {
+                 eprintln!("{}", setup);
+-                for ns in times { eprintln!("{}", ns); }
++                eprintln!("{}", collected);
++                for (ns, lag) in spans {
++                    eprintln!("{}", ns);
++                    eprintln!("{}", lag);
++                }
+             }
+             io::stdin().read_exact(&mut gate).unwrap();
