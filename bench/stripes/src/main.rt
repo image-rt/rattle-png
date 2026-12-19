@@ -77,11 +77,46 @@ fn combine(prefix: u32, suffix: u32, length: usize) -> u32 {
     ((hi as u32) << 16) | lo as u32
 }
 
+// Splitting a repeated texture discards useful dictionary entries. Probe
+// three rows for a common period within a DEFLATE window before splitting.
+// A false positive affects only the number of threads.
+fn workers_for(input: &[u8], row: usize) -> usize
+    requires { (0 < row) × (length input.now ≤ 268435456) }
+    ensures { (1 ≤ result) × (result ≤ 8) }
+{
+    if input.len() < 524288 {
+        return 1;
+    }
+    if row < 32768 {
+        let mid = input.len() / 2;
+        let end = input.len() - row;
+        for rows in 1..33 {
+            let period = rows * row;
+            if period + rows > 32768 {
+                break;
+            }
+            if input[..row] == input[period..period + row]
+                && input[mid..mid + row] == input[mid + period..mid + period + row]
+                && input[end..] == input[end - period..end - period + row]
+            {
+                return 1;
+            }
+        }
+    }
+    match input.len() {
+        0..=1048575 => 2,
+        1048576..=2097151 => 3,
+        2097152..=16777215 => 4,
+        _ => 8,
+    }
+}
+
 fn encode(w: u32, h: u32, c: u8, input: &[u8], workers: usize) -> Vec<u8> {
     let row = w as usize * c as usize;
     assert!(w > 0 && h > 0 && (c == 3 || c == 4));
     assert!(input.len() + h as usize <= 268435456);
     assert!(row.checked_mul(h as usize) == Some(input.len()));
+    let workers = if workers == 0 { workers_for(input, row) } else { workers };
     let pieces = split(input, row, c as usize, 0, input.len(), workers.min(h as usize));
     if pieces.len() == 1 {
         let part = &pieces[0];
