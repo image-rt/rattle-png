@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from history_study import images
-from measure_team import PLACED, WORKER_BINARIES, binary, command, order, placement
+from measure_team import COST_BINARIES, PLACED, WORKER_BINARIES, binary, command, order, placement
 from series import invoke, run
 from team_report import read
 
@@ -19,6 +19,7 @@ VARIANTS = [("stripes-guarded", 0), ("stripes-workspace", 0), ("stripes-workspac
             ("stripes-workspace", 15), ("stripes-reserved", 0), ("stripes-reserved", 15)]
 LEAN = [(driver, 15) for driver in WORKER_BINARIES]
 HANDOFF = [("stripes-lean", 15)] + [(name, command(binary(name))[1][0]) for name, _ in PLACED]
+COST = [("stripes-handoff", 1)] + [(name, 1) for name in COST_BINARIES]
 SYNTHETIC = {"noise", "mixed"}
 LONG = {"cycle", "reverse"}
 
@@ -63,10 +64,10 @@ def measure(path, group, dims, frames, writer, rounds, variants, timed):
                 writer.writerow(row + [ns] if timed else row)
 
 
-def report(rows, reference, lean=False, timed=False, handoff=False):
+def report(rows, reference, lean=False, timed=False, handoff=False, cost=False):
     """Check PNG identity, peak KiB and optional latency by sequence."""
-    variants = HANDOFF if handoff else LEAN if lean else VARIANTS
-    synthetic = SYNTHETIC | LONG if lean or handoff else SYNTHETIC
+    variants = COST if cost else HANDOFF if handoff else LEAN if lean else VARIANTS
+    synthetic = SYNTHETIC | LONG if lean or handoff or cost else SYNTHETIC
     fixed = {(r["group"], r["image"]): (r["input_sha256"], r["output_sha256"], int(r["bytes"]))
              for r in reference if r["policy"] == "fixed"}
     seen, peaks, samples, frames = set(), defaultdict(int), defaultdict(set), {}
@@ -123,6 +124,8 @@ def report(rows, reference, lean=False, timed=False, handoff=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--cost", action="store_true",
+                       help="compare handoff with the three DEFLATE loop changes")
     study.add_argument("--handoff", action="store_true",
                        help="compare handoff and CPU placement against the lean driver")
     study.add_argument("--lean", action="store_true",
@@ -138,7 +141,7 @@ def main():
     parser.add_argument("--unseen", type=Path)
     args = parser.parse_args()
     if args.report:
-        return report(read(args.report), read(args.reference), args.lean, args.timed, args.handoff)
+        return report(read(args.report), read(args.reference), args.lean, args.timed, args.handoff, args.cost)
     if not args.photos or args.rounds < 1:
         parser.error("need a photo directory and positive rounds")
     grouped = defaultdict(list)
@@ -148,9 +151,10 @@ def main():
     writer.writerow(["trial", "group", "width", "height", "channels", "driver", "mask", "position", "image",
                      "input_sha256", "output_sha256", "bytes", "base_kib", "peak_kib"] + (["ns"] if args.timed else []))
     with tempfile.TemporaryDirectory() as tmp:
-        for group, dims, frames in batches(grouped, args.lean or args.handoff):
+        for group, dims, frames in batches(grouped, args.lean or args.handoff or args.cost):
             measure(Path(tmp) / "raw", group, dims, frames, writer, args.rounds,
-                    HANDOFF if args.handoff else LEAN if args.lean else VARIANTS, args.timed)
+                    COST if args.cost else HANDOFF if args.handoff else LEAN if args.lean else VARIANTS,
+                    args.timed)
 
 
 if __name__ == "__main__":
