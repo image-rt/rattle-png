@@ -10,6 +10,10 @@ optimized Rattle builds and include the parallel throughput measurements.
 The [single-image experiment](stripes/README.md) measures SIMD Paeth and
 parallel DEFLATE with [latency, peak RSS and size results](results/stripes.md).
 
+The [DEFLATE experiments](photo/README.md) compare ten single-threaded
+search policies with four existing compression levels. The [results](results/deflate.md)
+include full PNG timings and stress tests for missed matches.
+
 ## Run from the repository root
 
 Follow the [Rattle build instructions](../README.md#build-and-test) first.

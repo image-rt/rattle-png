@@ -146,8 +146,19 @@ interoperability suite. Both commands honor `BAZEL` and otherwise look for
 - [Parallel encoder tests](bench/stripes/test_stripes.py) exercise 73 image
   and worker combinations with four readers and incremental inflation.
   These run separately with the [experiment build](bench/stripes/README.md).
+- [DEFLATE tests](bench/photo/test_photo.py) cover ten experimental
+  policies, including match lengths and distances, fallback size limits,
+  and repetitive data. [Three mutations](bench/photo/check_proofs.py)
+  exercise the copy and size proofs.
 
 ## Benchmarks
+
+[Single-threaded DEFLATE](bench/results/deflate.md) compares four existing
+compression levels with ten experimental policies. On 24 Kodak photos
+level 1 encoded 2.73× as fast as level 6 with 3.58% larger files. Fixed
+stride search reached 3.58× with 5.96% larger files, but produced severe
+size regressions on repeating rows. All new policies stay in the
+[benchmark suite](bench/photo/README.md).
 
 [Single-image encoding](bench/results/stripes.md) measures the default
 16-lane Paeth filter and an experimental parallel encoder. On 24 Kodak
