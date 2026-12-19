@@ -3,7 +3,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from measure_team import BALANCED, MEMORY, PHOTOS, STANDARD
+from measure_team import BALANCED, KEYS, MEMORY, PHOTOS, STANDARD
 from team_report import summarize
 
 
@@ -46,6 +46,13 @@ class Report(unittest.TestCase):
             summarize(rows)
             with self.assertRaises(ValueError):
                 summarize(r for r in rows if r["threads"] != 5)
+
+    def test_key_study_requires_fixed_short_control(self):
+        rows = list(fixtures(KEYS))
+        with redirect_stdout(StringIO()):
+            summarize(rows)
+            with self.assertRaises(ValueError):
+                summarize(r for r in rows if r["driver"] != "recycle-short")
 
     def test_incomplete_or_duplicate(self):
         rows = list(fixtures())

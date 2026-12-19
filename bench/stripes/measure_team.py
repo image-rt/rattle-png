@@ -23,6 +23,10 @@ BALANCED = {"balanced": WARM[:2] + [
     (driver, n) for n in (5, 6, 7)
     for driver in ("recycle-wide", "recycle-compact", "recycle-balanced")
 ]}
+KEYS = {"keys": WARM[:2] + [
+    (driver, n) for n in (6, 7)
+    for driver in ("recycle-balanced", "recycle-short", "recycle-residual")
+]}
 FIELDS = ("mode", "driver", "threads", "round", "position", "image", "width", "height",
           "channels", "ns", "base_kib", "peak_kib", "bytes", "input_sha256", "output_sha256")
 PHOTOS = {f"kodim{i:02}" for i in range(1, 25)}
@@ -104,6 +108,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--keys", action="store_const", const=KEYS, dest="variants",
+                       help="compare balanced, fixed short and sampled match keys")
     study.add_argument("--balanced", action="store_const", const=BALANCED, dest="variants",
                        help="trade some of the saved memory for a larger search table")
     study.add_argument("--memory", action="store_const", const=MEMORY, dest="variants",
