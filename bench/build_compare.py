@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -18,7 +19,10 @@ REVISIONS = {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--avx512", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--avx512", action="store_true")
+    mode.add_argument("--series", action="store_true",
+                      help="build matched serial controls for the stripe team")
     args = parser.parse_args()
     os.chdir(ROOT)
     local = ROOT.parent / "rattle/rattle/build/bazel"
@@ -26,13 +30,22 @@ def main():
     BUILD.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="bench_history_") as tmp:
         targets = {}
-        for name, revision in REVISIONS.items():
+        revisions = {"original": REVISIONS["original"]} if args.series else REVISIONS
+        for name, revision in revisions.items():
             prefix = Path(tmp).relative_to(ROOT) / name
             prefix.mkdir()
             source = subprocess.check_output(
                 ["git", "archive", revision, "png", "pngcodec", "bench"]
             )
             subprocess.run(["tar", "-x", "-C", prefix], input=source, check=True)
+            if args.series:
+                # Both controls get the same driver. Before rewriting labels it
+                # links to the current codec in the root workspace.
+                shutil.copy(ROOT / "bench/stripes/serial.rt", prefix / "bench/src/main.rt")
+                current = prefix.parent / "current"
+                shutil.copytree(prefix / "bench", current)
+                targets["series-current"] = str(current)
+                name = "series-original"
             for package in ("pngcodec", "bench"):
                 build = prefix / package / "BUILD.bazel"
                 build.write_text(build.read_text().replace('"//png', f'"//{prefix}/png'))

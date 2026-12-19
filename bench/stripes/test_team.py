@@ -25,6 +25,19 @@ class Team(unittest.TestCase):
                             single = run.invoke("stripes-wide", "encode", dims, n, raw)[0]
                             self.assertEqual(png, single)
 
+    def test_serial_controls_match_independent_calls(self):
+        rng = random.Random(541)
+        with tempfile.TemporaryDirectory() as tmp:
+            raw, batch = Path(tmp) / "raw", Path(tmp) / "batch"
+            dims = (257, 113, 3)
+            frames = [rng.randbytes(257 * 113 * 3) for _ in range(3)]
+            batch.write_bytes(b"".join(frames))
+            for control, single in [("series-current", "rattle-png"), ("series-original", "original")]:
+                results = invoke(control, dims, 6, batch, len(frames))
+                for pixels, (png, *_) in zip(frames, results, strict=True):
+                    raw.write_bytes(pixels)
+                    self.assertEqual(png, run.invoke(single, "encode", dims, 6, raw)[0])
+
     def test_wrong_length(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "raw"

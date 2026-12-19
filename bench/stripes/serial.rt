@@ -1,0 +1,33 @@
+//! Same per-frame protocol as the stripe team, using an unmodified serial codec.
+#![targets("x86_64-linux")]
+
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::time::Instant;
+
+#[unconfined]
+fn main() {
+    let mut args = std::env::args().skip(1);
+    assert!(args.next().unwrap() == "team");
+    let w: u32 = args.next().unwrap().parse().unwrap();
+    let h: u32 = args.next().unwrap().parse().unwrap();
+    let c: u8 = args.next().unwrap().parse().unwrap();
+    let level: u8 = args.next().unwrap().parse().unwrap();
+    let size: usize = args.next().unwrap().parse().unwrap();
+    let mut file = File::open(&args.next().unwrap()).unwrap();
+    let count: usize = args.next().unwrap().parse().unwrap();
+    let mut input = Vec::zeroed(size);
+    let mut gate = [0u8; 1];
+    for _ in 0..count {
+        file.read_exact(&mut input).unwrap();
+        eprintln!("ready");
+        io::stdin().read_exact(&mut gate).unwrap();
+        let start = Instant::now();
+        let out = pngcodec::encode(w, h, c, &input, 4, level).unwrap();
+        let elapsed = start.elapsed();
+        eprintln!("{} {}", elapsed.as_nanos(), out.len());
+        io::stdin().read_exact(&mut gate).unwrap();
+        io::stdout().write_all(&out).unwrap();
+        io::stdout().flush().unwrap();
+    }
+}
