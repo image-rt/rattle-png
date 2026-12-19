@@ -337,6 +337,13 @@ It averaged 0.921 ms in the follow-up, or 12.54× over warmed
 v0.1.0. P95 rose on the busier host and fell in the follow-up.
 Peak memory stayed within two pages across all parallel builds.
 
+[Skipping unchanged long-match updates](bench/results/reach.md)
+with Reach 4 reduced CPU time against Single Write in **11 of
+12 paired rotations**. Savings were 0.37% over 96 Kodak rounds
+and 0.39% over 48 more. Mean latency rose 1.30% in the first
+study and fell 2.88% in the second. All four parallel builds
+preserved Shift 8 output and peaked within 12 KiB of each other.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
