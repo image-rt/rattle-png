@@ -1,0 +1,33 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -294,7 +294,7 @@
+     blocks: &mut Blocks,
+ ) -> usize
+     requires ready { specs.Ready blocks.old data.now at stop }
+-    requires inside { (from ≤ at) × (types.REACH ≤ at) × (at ≤ stop) × (stop + 512 ≤ length data.now) }
++    requires inside { (from ≤ at) × (at ≤ stop) × (stop + 512 ≤ length data.now) }
+     requires steps { stop + 512 ≤ from + length steps.now }
+     ensures { specs.Passed blocks.old blocks.new at result × specs.Ready blocks.new data.now result stop }
+ {
+@@ -312,8 +312,9 @@
+         let (len, distance) = ((step & 0x1ff) as usize, (step >> 16 & 0x7fff) as usize + 1);
+         // Prefetch the next step, but validate only the step we consume.
+         // An unusable successor will be handled on the next iteration.
+         step = steps[at + len - from];
+-        if !holds(data, at, distance, len) {
++        // Earlier parts may have less than a full history window.
++        if distance > at || !holds(data, at, distance, len) {
+             break;
+         }
+         blocks.either(data[at], distance, len);
+@@ -480,7 +481,7 @@
+                 plan_long(window, from, len, effort, &links, table);
+             }
+         }
+-        let is_hurried = from >= REACH && left >= PART + 512 && counts.are_mixed();
++        let is_hurried = left >= PART + 512 && counts.are_mixed();
+         'stretches: while at < from + len {
+             let stop = at + (from + len - at).min(STRETCH);
+             blocks.reserve(at, stop - at);

@@ -1,0 +1,33 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -299,10 +299,10 @@
+     ensures { specs.Passed blocks.old blocks.new at result × specs.Ready blocks.new data.now result stop }
+ {
+     let mut step = steps[at - from];
+-    'steps: while at < stop {
++    let last = stop.saturating_sub(1);
++    'steps: while at < last {
+         // Leave the last byte of a reservation for follow. Read the
+         // adjacent step before deciding whether to consume a literal.
+-        if stop - at < 2 { break; }
+         let second = steps[at + 1 - from];
+         let one = (step & 0x1ff == 1) as u32;
+         blocks.literal_if(data[at], one);
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/proofs/Invariants.antt
++++ b/deflate/proofs/Invariants.antt
+@@ -212,10 +212,10 @@
+ abbrev pub planned-hurry : given.planned-hurry-given
+ planned-hurry = record {
+   steps = λ now.
+-      OnWay now.args.blocks.old now.blocks.old now.data.now now.at now.stop
++      OnWay now.args.blocks.old now.blocks.old now.data.now now.at now.args.stop
+       × (now.args.at ≤ now.at)
+       × (now.step ≡ get_or now.steps.now (now.at - now.from) 0);
+-  steps-measure = λ now. now.stop - now.at;
++  steps-measure = λ now. now.args.stop - now.at;
+ }
+
+ abbrev pub planned-follow : given.planned-follow-given

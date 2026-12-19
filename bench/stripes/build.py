@@ -105,7 +105,19 @@ def check_final_flag(folder, bazel):
 
 def check_loop_bound(folder, bazel, flags, mode):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode == "carry32":
+    if mode in ("late", "late-limit", "late-early"):
+        path = folder / "deflate/src/planned.rt"
+        function = "planned-hurry"
+        if mode == "late":
+            marker, replacement = "step = steps[at + len - from];", "step = steps[at - from];"
+            message = "Rejected reusing a stale plan word after advancing"
+        elif mode == "late-limit":
+            marker, replacement = "let last = stop.saturating_sub(1);", "let last = stop;"
+            message = "Rejected a two-token step at the final reserved byte"
+        else:
+            marker, replacement = "if distance > at || !holds", "if !holds"
+            message = "Rejected a match before the beginning of the input"
+    elif mode == "carry32":
         path = folder / "deflate/src/wide_plan.rt"
         marker, replacement = "(best >> 32).min", "(best >> 33).min"
         function = "wide_plan-carry"
@@ -365,6 +377,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--tokens", choices=("late", "late-limit", "late-early"),
+                      help="delay checking the next plan word in Lead Fast")
     mode.add_argument("--carry", choices=("splitmin", "splitcmp", "carry32"),
                       help="vary how Lead Fast carries the next suffix price")
     mode.add_argument("--combined", choices=("lead-shift4", "min4", "lead-min4"),
@@ -409,7 +423,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        if args.carry:
+        if args.carry or args.tokens:
             args.emission = "lead-fast"
         minimum = args.combined in ("min4", "lead-min4")
         if args.combined:
@@ -535,6 +549,12 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "cost" / f"{change}.patch"], check=True)
             binary = "stripes-" + args.emission
+        if args.tokens:
+            patches = ("late",) if args.tokens == "late" else ("late", args.tokens)
+            for patch in patches:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "cost" / f"{patch}.patch"], check=True)
+            binary = "stripes-" + args.tokens
         if args.carry:
             subprocess.run(["git", "apply", "--directory", folder,
                             HERE / "layout" / f"{args.carry}.patch"], check=True)
@@ -582,7 +602,11 @@ def main():
                 check_loop_bound(folder, bazel, flags, "carry32")
             if minimum:
                 check_loop_bound(folder, bazel, flags, "min4")
-            if args.emission:
+            if args.tokens:
+                check_loop_bound(folder, bazel, flags, "late")
+                if args.tokens != "late":
+                    check_loop_bound(folder, bazel, flags, args.tokens)
+            if args.emission and args.tokens != "late-limit":
                 for change in emission:
                     check_loop_bound(folder, bazel, flags, change)
             if args.shortening in ("smooth", "rebate"):

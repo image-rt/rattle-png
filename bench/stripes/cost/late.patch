@@ -1,0 +1,47 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -299,9 +299,6 @@
+     ensures { specs.Passed blocks.old blocks.new at result × specs.Ready blocks.new data.now result stop }
+ {
+     let mut step = steps[at - from];
+-    if step & 0x1fd == 0 {
+-        return at;
+-    }
+     'steps: while at < stop {
+         // Leave the last byte of a reservation for follow. Read the
+         // adjacent step before deciding whether to consume a literal.
+@@ -313,9 +310,10 @@
+         step = if one == 1 { second } else { step };
+         if step & 0x1fd == 0 { break; }
+         let (len, distance) = ((step & 0x1ff) as usize, (step >> 16 & 0x7fff) as usize + 1);
+-        // The next step is loaded first, since all else waits for it.
++        // Prefetch the next step, but validate only the step we consume.
++        // An unusable successor will be handled on the next iteration.
+         step = steps[at + len - from];
+-        if step & 0x1fd == 0 || !holds(data, at, distance, len) {
++        if !holds(data, at, distance, len) {
+             break;
+         }
+         blocks.either(data[at], distance, len);
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/proofs/Invariants.antt
++++ b/deflate/proofs/Invariants.antt
+@@ -3,7 +3,7 @@
+
+ from RattleGenerated.Prelude use ThisTarget
+ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+-from Prim.Native.Nat use bit_and, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
++from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+ from Rattle.blocks.specs.Tokens use Keeps, Progress
+ use Rattle.deflate.crate.given {𝓁} as given
+ from Rattle.deflate.specs use ALL, IsBegun, Passed, Ready, Repeats
+@@ -214,6 +214,6 @@
+   steps = λ now.
+       OnWay now.args.blocks.old now.blocks.old now.data.now now.at now.stop
+       × (now.args.at ≤ now.at)
+-      × (bit_and now.step 509 ≡ 0 → ⊥);
++      × (now.step ≡ get_or now.steps.now (now.at - now.from) 0);
+   steps-measure = λ now. now.stop - now.at;
+ }
