@@ -125,10 +125,10 @@ def adaptive_drivers(folder, driver):
             text = text.replace("[0x78, 0x9c]", "[0x78, 0x01]")
         else:
             text = text.replace("use deflate::Kernels;", "")
-            text = text.replace(f"deflate::deflate(&filtered, {marker})",
-                                "photo::deflate(&filtered, &mut stream, photo::Policy::Adaptive)")
-            text = text.replace(f"deflate::fragment(&filtered, {marker})",
-                                "photo::fragment(&filtered, &mut stream)")
+            text = text.replace(f"deflate::deflate(filtered, {marker})",
+                                "photo::deflate(filtered, &mut stream, photo::Policy::Adaptive)")
+            text = text.replace(f"deflate::fragment(filtered, {marker})",
+                                "photo::fragment(filtered, &mut stream)")
             build = target / "BUILD.bazel"
             build.write_text(build.read_text().replace(f"//{folder}/deflate", f"//{photo}"))
         path.write_text(text)

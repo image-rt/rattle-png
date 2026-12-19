@@ -33,20 +33,23 @@ fn piece(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize) -> 
         filtered.extend_from_slice(&line);
         at += row;
     }
+    compress(&filtered, start == 0, end == pixels.len())
+}
+
+fn compress(filtered: &[u8], first: bool, last: bool) -> Piece {
     let size = filtered.len();
     assert!(size <= 268435456);
     let capacity = size + 5 * (size / 65535 + 1);
-    let last = end == pixels.len();
     let mut stream = Vec::zeroed(if last { capacity } else { capacity + size / 64 + 4096 });
     let used = if last {
-        deflate::deflate(&filtered, 6, Kernels::None, &mut stream)
+        deflate::deflate(filtered, 6, Kernels::None, &mut stream)
     } else {
-        deflate::fragment(&filtered, 6, Kernels::None, &mut stream)
+        deflate::fragment(filtered, 6, Kernels::None, &mut stream)
     };
     assert!(used <= stream.len());
     stream.truncate(used);
-    let crc = if start == 0 && last { 0 } else { png::crc32(png::crc32(0, b"IDAT"), &stream) };
-    Piece { stream, size, crc, adler: checksum::adler32(&filtered) }
+    let crc = if first && last { 0 } else { png::crc32(png::crc32(0, b"IDAT"), &stream) };
+    Piece { stream, size, crc, adler: checksum::adler32(filtered) }
 }
 
 fn partition(start: usize, end: usize, row: usize, workers: usize) -> (usize, usize) {
