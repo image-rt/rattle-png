@@ -1,6 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Rattle.png.crate.needs use crc-table-loop-i-preserved-goal, crc-update-returns-goal
+from Rattle.png.specs.Crc use step, bit
+from RattleGenerated.Prelude use bit_xor, ◌%◌, ◌/◌, ◌*◌
+from native.Bits use bit_xor_step, bit_xor_assoc, bit_xor_comm, bit_xor-zero, mul-two-pow-bit_xor
+from std.Path use ap, sym, ◌∙◌, refl
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.png.crate.needs use rows-filter_row-loop-i-preserved-goal, rows-unfilter_row-loop-i-preserved-goal, rows-left-returns-goal
 from RattleGenerated.Prelude use inl, inr, ℕ, ◌<◌, ◌≡◌, ◌⊎◌
@@ -33,3 +38,55 @@ rows-unfilter_row-loop-i-preserved known =
       | inr here ↦ grind (elements, get_elem?-eq-get_or known.args.coded.now 0,
                           get_elem?-eq-get_or known.args.prev.now 0)
     ])
+
+pub crc-table-loop-i-preserved {𝓁} : crc-table-loop-i-preserved-goal {𝓁}
+crc-table-loop-i-preserved known =
+  (grind, λ j bound.
+    let i = known.loop-i.i in
+    let split : (j < i) ⊎ (j ≡ i) = omega known.i.is in
+    elim split [
+      inl earlier ↦ grind (elements, known.loop-i.invariant.1 j earlier)
+      | inr here ↦ grind (elements)
+    ])
+
+-- Even high bits move down without changing this step's polynomial choice.
+shift : (a b : ℕ) → bit (bit_xor a (b * 2)) ≡ bit_xor (bit a) b
+shift a b =
+  let x = bit_xor a (b * 2) in
+  let low : x % 2 ≡ a % 2 = omega (bit_xor_step a (b * 2)) in
+  let high : x / 2 ≡ bit_xor (a / 2) b = grind_qf (bit_xor_step a (b * 2)) in
+  let swap : bit_xor (bit_xor (a / 2) b) 0xedb88320 ≡ bit_xor (bit_xor (a / 2) 0xedb88320) b =
+    bit_xor_assoc _ _ _ ∙ ap (bit_xor _) (bit_xor_comm _ _) ∙ sym (bit_xor_assoc _ _ _) in
+  grind_qf only (low, high, swap)
+
+abbrev eight : ℕ → ℕ
+eight a = bit (bit (bit (bit (bit (bit (bit (bit a)))))))
+
+shift8 : (a b : ℕ) → eight (bit_xor a (b * 256)) ≡ bit_xor (eight a) b
+shift8 a b =
+  let s1 = shift a (b * 2 * 2 * 2 * 2 * 2 * 2 * 2) in
+  let s2 = ap bit s1 ∙ shift (bit a) (b * 2 * 2 * 2 * 2 * 2 * 2) in
+  let s3 = ap bit s2 ∙ shift (bit (bit a)) (b * 2 * 2 * 2 * 2 * 2) in
+  let s4 = ap bit s3 ∙ shift (bit (bit (bit a))) (b * 2 * 2 * 2 * 2) in
+  let s5 = ap bit s4 ∙ shift (bit (bit (bit (bit a)))) (b * 2 * 2 * 2) in
+  let s6 = ap bit s5 ∙ shift (bit (bit (bit (bit (bit a))))) (b * 2 * 2) in
+  let s7 = ap bit s6 ∙ shift (bit (bit (bit (bit (bit (bit a)))))) (b * 2) in
+  let s8 = ap bit s7 ∙ shift (bit (bit (bit (bit (bit (bit (bit a))))))) b in
+  let scale : b * 256 ≡ b * 2 * 2 * 2 * 2 * 2 * 2 * 2 * 2 = omega in
+  ap (λ n. eight (bit_xor a n)) scale ∙ s8
+
+lookup : (x : ℕ) → bit_xor (step (x % 256) 0) (x / 256) ≡ eight x
+lookup x =
+  let lo = x % 256 in
+  let hi = x / 256 in
+  let join : bit_xor lo (hi * 256) ≡ x =
+    bit_xor_comm _ _ ∙ mul-two-pow-bit_xor 8 hi lo omega ∙ omega in
+  ap (λ n. bit_xor (eight n) hi) (bit_xor-zero lo) ∙ sym (shift8 lo hi) ∙ ap eight join
+
+pub crc-update-returns {𝓁} : crc-update-returns-goal {𝓁}
+crc-update-returns known =
+  let x = known.x.result in
+  let table = known.args.values.now in
+  let entry : known.element-values.value ≡ step (x % 256) 0 =
+    grind (get_elem?-eq-get_or table 0, known.requires (x % 256) omega) in
+  ap (λ n. bit_xor n (x / 256)) entry ∙ lookup x ∙ ap eight known.x.is

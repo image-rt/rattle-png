@@ -20,8 +20,7 @@ fn step(state: u32, byte: u8) -> u32
     bit(bit(bit(bit(y))))
 }
 
-/// Start at zero. A previous return value continues the same checksum.
-pub fn crc32(seed: u32, bytes: &[u8]) -> u32
+fn small(seed: u32, bytes: &[u8]) -> u32
     ensures { result ≡ model.crc seed bytes.now }
 {
     let mut state = !seed;
@@ -29,4 +28,54 @@ pub fn crc32(seed: u32, bytes: &[u8]) -> u32
         state = step(state, byte);
     }
     !state
+}
+
+fn table() -> [u32; 256]
+    ensures { model.entries result 256 }
+{
+    let mut values = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        values[i] = step(i as u32, 0);
+        i += 1;
+    }
+    values
+}
+
+#[inline]
+fn update(state: u32, byte: u8, values: &[u32; 256]) -> u32
+    requires { model.entries values.now 256 }
+    ensures { result ≡ model.step state byte }
+{
+    let x = state ^ byte as u32;
+    values[(x % 256) as usize] ^ (x >> 8)
+}
+
+/// Start at zero. A previous return value continues the same checksum.
+pub fn crc32(seed: u32, bytes: &[u8]) -> u32
+    ensures { result ≡ model.crc seed bytes.now }
+{
+    if bytes.len() < 512 { return small(seed, bytes); }
+    let values = table();
+    let mut state = !seed;
+    for &byte in bytes {
+        state = update(state, byte, &values);
+    }
+    !state
+}
+
+#[test]
+fn compare_with_bit_recurrence()
+    panics_only_if { ⊤ }
+{
+    let mut bytes = [0u8; 4100];
+    for i in 0..4100 {
+        bytes[i] = (i % 256) as u8;
+    }
+    for n in [511, 512, 513, 4095, 4096, 4097, 4098, 4099, 4100] {
+        assert!(n >= 3 && n <= bytes.len());
+        let expected = small(0x12345678, &bytes[..n]);
+        assert!(crc32(0x12345678, &bytes[..n]) == expected);
+        assert!(crc32(crc32(0x12345678, &bytes[..3]), &bytes[3..n]) == expected);
+    }
 }

@@ -1,3 +1,5 @@
+from native.List use get_or
+from RattleGenerated.Prelude use ◌<◌, ◌≡◌
 from RattleGenerated.Prelude use ℕ, List, bit_xor, cond, eqb, ◌%◌, ◌/◌, ◌-◌
 from std.List use foldl
 
@@ -12,3 +14,6 @@ step state byte =
 
 abbrev pub crc : ℕ → List ℕ → ℕ
 crc seed bytes = 0xffffffff - foldl step (0xffffffff - seed) bytes
+
+abbrev pub entries : List ℕ → ℕ → Type 0
+entries table n = (j : ℕ) → j < n → get_or table j 0 ≡ step j 0
