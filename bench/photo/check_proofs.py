@@ -9,7 +9,7 @@ from build import ROOT, RATTLE, edit
 
 MUTATIONS = (
     ("pairs", "at, at - distance, 0,", "at, at, 0,"),
-    ("phased", "pos, pos - distance, 0,", "pos, pos, 0,"),
+    ("walk", "pos, pos - distance, 0,", "pos, pos, 0,"),
     ("deflate", "if size <= data.len() + 5 * (data.len() / 65535 + 1)", "if size <= out.len()"),
 )
 

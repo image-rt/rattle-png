@@ -116,8 +116,23 @@ fn pairs(data: &[u8], out: &mut [u8], sparse: bool, apart: usize, tail: bool) ->
 fn phased(data: &[u8], out: &mut [u8], tail: bool, carry: bool) -> usize
     ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
 {
-    let mut heads = Vec::zeroed(16384);
     let mut blocks = Blocks::new(data, out, 32768, usize::MAX, false, false);
+    walk(data, &mut blocks, tail, carry);
+    blocks.finish()
+}
+
+/// Fill a fresh token buffer independently of how the stream is terminated.
+#[inline(always)]
+fn walk(data: &[u8], blocks: &mut Blocks, tail: bool, carry: bool)
+    requires {
+        (blocks.old.input ≡ data.now) × (blocks.old.at ≡ 0) × (blocks.old.capacity ≡ 32768)
+    }
+    ensures {
+        (blocks.new.input ≡ data.now) × (blocks.new.last ≡ blocks.old.last)
+        × (blocks.new.at ≡ length data.now)
+    }
+{
+    let mut heads = Vec::zeroed(16384);
     let (mut at, mut dense, mut last) = (0, 0usize, 0usize);
     'ranges: while data.len() - at >= 9 {
         let stop = at + (data.len() - at - 8).min(1024);
@@ -166,5 +181,4 @@ fn phased(data: &[u8], out: &mut [u8], tail: bool, carry: bool) -> usize
     }
     blocks.reserve(at, data.len() - at);
     blocks.literals(at, data.len());
-    blocks.finish()
 }

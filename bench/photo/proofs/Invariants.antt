@@ -27,17 +27,17 @@ pairs = record {
   steps-measure = λ now. now.stop - now.at;
 }
 
-abbrev pub phased : given.phased-given
-phased = record {
+abbrev pub walk : given.walk-given
+walk = record {
   ranges = λ now.
-      (now.blocks.input ≡ now.data.now) × (now.blocks.last ≡ now.out.old)
-      × (now.blocks.capacity ≡ 32768) × (now.blocks.at ≡ now.at)
+      (now.blocks.old.input ≡ now.data.now) × (now.blocks.old.last ≡ now.args.blocks.old.last)
+      × (now.blocks.old.capacity ≡ 32768) × (now.blocks.old.at ≡ now.at)
       × (now.at ≤ length now.data.now) × (length now.heads ≡ 16384);
   ranges-measure = λ now. length now.data - now.at;
   steps = λ now.
-      (now.blocks.input ≡ now.data.now) × (now.blocks.last ≡ now.out.old)
-      × (now.blocks.capacity ≡ 32768) × (now.blocks.at ≡ now.at)
+      (now.blocks.old.input ≡ now.data.now) × (now.blocks.old.last ≡ now.args.blocks.old.last)
+      × (now.blocks.old.capacity ≡ 32768) × (now.blocks.old.at ≡ now.at)
       × (now.at ≤ length now.data.now) × (length now.heads ≡ 16384)
-      × (now.stop + 4 ≤ now.at + now.blocks.room);
+      × (now.stop + 4 ≤ now.at + now.blocks.old.room);
   steps-measure = λ now. now.stop - now.at;
 }
