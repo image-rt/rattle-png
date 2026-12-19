@@ -227,3 +227,53 @@ taskset -c 0-15 python3 bench/stripes/measure_team.py --budget \
     --photos /path/to/kodak --rounds 30 --output .work/keys-budget.csv
 python3 bench/stripes/team_report.py .work/keys-budget.csv
 ```
+
+## In-place filtering
+
+The [in-place study](../results/inplace.md) uses the same Linux, AVX-512
+and serial driver prerequisites as [reusing workers](#reusing-workers).
+Each worker owns writable storage for a preceding row, its packed pixels
+and one extra byte per row. Before the workers start, the caller saves
+each stripe's last raw row in the next stripe's prefix. The first prefix
+is zero. This step runs inside the timer.
+
+For a row of `b` bytes and a one-based row index `i`, the raw pixels
+start at `b * i`. Each worker walks from bottom to top, computes Paeth
+into a single scratch row and writes the filter tag at `b * i + i - 1`,
+followed by the residuals. The [loop invariant](proofs/Invariants.antt)
+and length contract let Rattle check the bounds and prove that the write
+starts at or after the current raw row. Moving the write one byte earlier
+must fail verification. This check covers the loop's memory accesses.
+Worker coordination and end-to-end PNG equivalence rely on tests.
+
+DEFLATE borrows the filtered slice directly. Workers still allocate
+compressed fragments. Once all workers finish, the caller reuses its
+stripe allocation for the contiguous PNG, restoring writable space for
+the next frame. The one-worker wrapper allocates a separate output.
+The driver reads directly into the stripes. Keeping a separate copy of
+the original input would add memory and copying costs.
+
+After building the [sequence controls](#reusing-workers), run from the
+repository root. The output paths for timed runs must be new.
+
+```sh
+python3 bench/stripes/build.py --residual --check-proof
+python3 bench/stripes/build.py --residual20 --check-proof
+python3 bench/stripes/test_inplace.py
+python3 bench/stripes/test_team_report.py
+for n in 20 30; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --inplace \
+        --photos /path/to/kodak --rounds "$n" --output ".work/inplace-$n.csv"
+done
+python3 bench/stripes/team_report.py .work/inplace-20.csv .work/inplace-30.csv
+```
+
+The optional size comparison also needs the balanced and short controls
+and ImageMagick for the JPEG inputs.
+
+```sh
+python3 bench/stripes/build.py --balanced
+python3 bench/stripes/build.py --short
+python3 bench/stripes/key_study.py --inplace --photos /path/to/kodak \
+    --holdout /path/to/other-jpegs > .work/inplace-sizes.csv
+```

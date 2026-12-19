@@ -188,6 +188,14 @@ of their original PNG sizes. In the 30-round comparison this took
 1.293 ms per encode (9.28× over warmed v0.1.0), peaking at 7.898 MiB.
 One of twelve additional photos exceeded 1%.
 
+With [in-place Paeth filtering](bench/results/inplace.md), seven persistent
+AVX-512 workers averaged **1.105 ms** per Kodak photo across 50 rounds
+(**10.43×** over warmed v0.1.0, **5.97×** over the current library).
+Peak RSS reached **7.918 MiB**. All 24 Kodak files stayed within 1%
+of their original sizes. The two runs reached 9.79× and 10.59×, and
+three of twelve additional photos exceeded 1%. This benchmark consumes
+writable input stripes. The public API still borrows the caller's pixels.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
