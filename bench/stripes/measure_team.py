@@ -1,0 +1,105 @@
+"""Compare fresh calls and same-shape sequences on the Kodak corpus."""
+import argparse
+from collections import defaultdict
+import csv
+import os
+from pathlib import Path
+import random
+import tempfile
+
+from series import invoke, run
+from compare import order
+
+COLD = [("original", 1), ("rattle-png", 1)] + [("stripes-wide", n) for n in (1, 5, 6, 8, 12)]
+WARM = [("series-original", 1), ("series-current", 1)] + [
+    ("stripes-wide", n) for n in (1, 4, 5, 6, 8, 10, 12, 16)
+]
+FIELDS = ("mode", "driver", "threads", "round", "position", "image", "width", "height",
+          "channels", "ns", "base_kib", "peak_kib", "bytes", "input_sha256", "output_sha256")
+PHOTOS = {f"kodim{i:02}" for i in range(1, 25)}
+
+
+def prepare(folder, photos):
+    groups = defaultdict(list)
+    sources, expected = {}, {}
+    for g, name, dims, pixels in run.cases(False, photos):
+        if g != "photos":
+            continue
+        if name in sources or name not in PHOTOS:
+            raise ValueError(name)
+        groups[dims].append(name)
+        sources[name] = run.digest(pixels)
+        raw = folder / name
+        raw.write_bytes(pixels)
+        rows = run.invoke("rattle-png", "filter", dims, 6, raw)[0]
+        for driver, n in dict.fromkeys(COLD + WARM):
+            if driver.startswith("series-"):
+                continue
+            arg = n if driver == "stripes-wide" else 6
+            data = run.invoke(driver, "encode", dims, arg, raw)[0]
+            if run.residuals(data, dims) != rows:
+                raise ValueError((name, driver, n, "different Paeth rows"))
+            png = folder / "check.png"
+            png.write_bytes(data)
+            if run.invoke("image-png", "decode", dims, 6, png)[0] != pixels:
+                raise ValueError((name, driver, n, "wrong pixels"))
+            expected[name, driver, n] = run.digest(data)
+        expected[name, "series-original", 1] = expected[name, "original", 1]
+        expected[name, "series-current", 1] = expected[name, "rattle-png", 1]
+    if set(sources) != PHOTOS:
+        raise ValueError("expected all 24 Kodak photos")
+    return groups, sources, expected
+
+
+def measure(folder, photos, rounds, writer):
+    groups, sources, expected = prepare(folder, photos)
+    rng = random.Random(8194)
+    for i in range(rounds):
+        print(f"round {i+1}/{rounds}", flush=True)
+        for dims, names in order(list(groups.items()), i):
+            rng.shuffle(names)
+            # Prime every process with the same preceding image, distinct
+            # from the first timed one. Never overlap two encodes.
+            sequence = [names[-1], *names]
+            batch = folder / "batch"
+            with batch.open("wb") as f:
+                for name in sequence:
+                    f.write((folder / name).read_bytes())
+            for mode in order(["cold", "warm"], i):
+                for driver, n in order(COLD if mode == "cold" else WARM, i):
+                    arg = n if driver == "stripes-wide" else 6
+                    if mode == "warm":
+                        calls = invoke(driver, dims, arg, batch, len(sequence))
+                    else:
+                        calls = (run.invoke(driver, "encode", dims, arg, folder / name)
+                                 for name in names)
+                    for pos, (name, result) in enumerate(zip(
+                            sequence if mode == "warm" else names, calls, strict=True),
+                            start=int(mode == "cold")):
+                        png, ns, base, peak = result
+                        digest = run.digest(png)
+                        if digest != expected[name, driver, n]:
+                            raise ValueError((name, driver, n, "output changed"))
+                        writer.writerow((mode, driver, n, i+1, pos, name, *dims, ns, base, peak,
+                                         len(png), sources[name], digest))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rounds", type=int, default=12)
+    parser.add_argument("--photos", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    if args.rounds < 1 or args.output.exists():
+        parser.error("expected positive rounds and a new output path")
+    with tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile(
+            "w", dir=args.output.parent, newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(FIELDS)
+        measure(Path(tmp), args.photos, args.rounds, writer)
+        f.flush()
+        os.link(f.name, args.output)
+
+
+if __name__ == "__main__":
+    main()
