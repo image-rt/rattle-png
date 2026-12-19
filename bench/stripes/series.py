@@ -55,7 +55,7 @@ def pin_workers(pid, cores, workers):
 
 
 def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=False,
-           cpu=False, cores=None):
+           cpu=False, cores=None, ranked=False):
     """Return PNG, latency and process RSS. CPU runs append an unscored trailer frame.
 
     The caller appends a copy of the priming image. Workers can exit as
@@ -67,11 +67,15 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
         raise ValueError("expected complete frames of one shape")
     if recycle and inplace:
         raise ValueError("choose one buffer policy")
+    if ranked and not cpu:
+        raise ValueError("ranked timing needs CPU measurements")
     if cpu and count < 2:
         raise ValueError("CPU measurements need a trailing frame")
     op = "inplace" if inplace else "recycle" if recycle else "team"
     workers = min(arg, h) if driver.startswith("stripes-") else 1
     diagnostics = {"stripes-lanes": 1 + workers, "stripes-handoff": 2 + 2 * workers}
+    if driver == "stripes-stable":
+        diagnostics[driver] = 2 + 2 * workers
     fields = diagnostics.get(driver, 0) if extra and extra[0] >= 10 else 0
     cmd = [run.BUILD / driver, op, *map(str, dims), str(arg), str(size), source, *map(str, extra), str(count)]
     results = []
@@ -97,7 +101,11 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
                 # Unbuffered lines avoid hiding markers from select().
                 detail = tuple(int(run.marker(proc)) for _ in range(fields))
                 if sample:
-                    detail += (cpu_delta(before, cpu_snapshot(proc.pid)),)
+                    after = cpu_snapshot(proc.pid)
+                    detail += (cpu_delta(before, after),)
+                    if ranked:
+                        # Thread creation order does not identify stripe order.
+                        detail += tuple(sorted(after[t] - before[t] for t in before))
                 peak = run.rss(proc.pid, "VmHWM")
                 if ns <= 0 or length <= 0:
                     raise ValueError((cmd, ns, length))
