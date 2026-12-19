@@ -1027,3 +1027,56 @@ for seed in 8240 8241 8242 8243 8246 8247 8248 8249; do
         --seed "$seed" --photos /path/to/kodak --output ".work/recovery-$seed.csv"
 done
 ```
+
+## Taking a literal before the ordinary token step
+
+The [emission experiment](../results/emission.md) uses the Shift 8
+plan, row cuts and CPU placement from the size recovery experiment.
+The plan encodes a length in the low nine bits of each step. The
+existing `Blocks.literal_if` stores one literal at the next free token
+slot. A flag of one counts it and advances the cursor. A flag of zero
+leaves the cursor and histogram unchanged so the next write can
+overwrite that slot.
+
+* [Lead Fast](cost/lead-fast.patch) reads the adjacent plan word in
+  `hurry` before deciding whether to take a literal. If the length is
+  one, it consumes that byte and selects the adjacent word. Otherwise
+  it keeps the original step. The existing match checks still apply.
+  Either a doubtful step or a reservation with less than two bytes
+  left returns control to `follow`.
+* [Lead Tail](cost/lead-tail.patch) conditionally takes a literal
+  when the length is below three in `follow`. The ordinary step
+  then uses the updated input position. This loop also handles
+  entire parts where `hurry` is disabled.
+* Lead Both applies the two patches together. Each iteration
+  reserves room for up to two tokens. The separate tokens preserve
+  block boundaries and symbol counts.
+
+The Rattle negative tests weaken each two-byte guard to one byte.
+The contracts check safe access and DEFLATE correctness. Tests
+separately require byte equality to Shift 8. The mixed input study
+checks sizes and digests across all drivers and repeated frames.
+The related-image check compares the actual encoded buffers in
+each four-frame sequence and validates them against archived
+[Shift 8 digests](../results/recovery-choices.csv.gz) and decoded pixels.
+
+Use the serial controls from the earlier studies. The separate perf run
+inherits CPUs 0–15. The latency and mixed input runs assign two workers
+to each four-core set.
+
+```sh
+python3 bench/stripes/build.py --shift
+python3 bench/stripes/build.py --emission lead-fast
+python3 bench/stripes/build.py --emission lead-tail
+python3 bench/stripes/build.py --emission lead-both --check-proof
+python3 bench/stripes/test_emission.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --emission "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --emission "${inputs[@]}" > .work/emission-sizes.csv
+for seed in 8250 8251 8252 8253; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --emission --waits --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/emission-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --emission --rounds 8 \
+    --photos /path/to/kodak > .work/emission-hw.csv
+```

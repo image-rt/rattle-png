@@ -302,6 +302,13 @@ kept all 52 originals within 1% and matched Shift 8 on the same
 Shift 8 but increased P95 by 4.9%. Peak RSS reached 8,148 KiB in
 the mixed workload. Shift 8 remains the experimental baseline.
 
+[Taking a leading literal in the fast token loop](bench/results/emission.md)
+preserved the Shift 8 PNG bytes and reduced scheduled CPU time by
+**1.91%** across 96 Kodak rounds. Lead Fast saved CPU time in all
+eight paired rotations. Mean latency fell 2.40% on the busy host,
+with little change in P95. The measured speedup over warmed v0.1.0
+was 4.02× in this run.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
