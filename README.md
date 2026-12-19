@@ -1,17 +1,142 @@
 # rattle-png
 
-A standalone PNG codec project in Rattle and AnTT, targeting x86-64 Linux.
-This is experimental software. It is independent of any host imaging pipeline.
+[![GitHub tag](https://img.shields.io/github/v/tag/image-rt/rattle-png?label=version&color=2563eb)](https://github.com/image-rt/rattle-png/tags)
+[![Language Rattle](https://img.shields.io/badge/language-Rattle-236a66)](https://github.com/anthropics/rattle)
+[![AnTT scanline proof](https://img.shields.io/badge/AnTT-scanline%20round%20trip-6545a4)](png/specs/RoundTrip.antt)
+[![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-475569)](#build-and-test)
 
-## Build
+An experimental PNG encoder and decoder for **non-interlaced RGB8 and RGBA8**.
+The library and command-line tool are written in Rattle. AnTT checks that all
+five PNG scanline filters are reversible for every row length and positive
+byte stride.
 
-Use a sibling checkout of [Rattle](https://github.com/anthropics/rattle)
-at revision `3237c1496bb7566637d2bacf51c67d8c984d4e56`. Follow its build
-instructions first. This module uses the compiler and libraries in
-`../rattle/rattle`. Use Bazel 9.3.1.
+The codec uses [Rattle's zlib](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/zlib)
+directly. It has no dependency on a host image pipeline or a C codec.
+
+[Quick start](#quick-start) · [Format support](#format-support) · [Proofs](#what-is-proved) · [Tests](#test-coverage)
+
+## Quick start
+
+After [building](#build-and-test), create a two-pixel image with an opaque
+red pixel and a translucent blue pixel. Decode it and compare all eight bytes.
 
 ```sh
-bazel build //png
+printf '\377\000\000\377\000\000\377\200' > pair.rgba
+bazel-bin/cli/rpng encode 2 1 4 4 6 < pair.rgba > pair.png
+bazel-bin/cli/rpng decode < pair.png > restored.rgba
+cmp pair.rgba restored.rgba
 ```
 
-Run the native tests with `bazel test //png:png_test`.
+```text
+rpng encode WIDTH HEIGHT CHANNELS FILTER LEVEL < pixels.raw > image.png
+rpng decode < image.png > pixels.raw
+```
+
+Raw pixels are tightly packed in row order, with straight alpha and no row
+padding. Decoding writes only pixels. Library callers also get dimensions
+and channel count. The CLI exits with 0 on success, 1 for an I/O error and
+2 for invalid arguments, malformed data or an unsupported image.
+
+| Argument | Accepted values |
+| --- | --- |
+| `WIDTH`, `HEIGHT` | Positive PNG dimensions within the working limits below |
+| `CHANNELS` | 3 for RGB, 4 for RGBA |
+| `FILTER` | 0 None, 1 Sub, 2 Up, 3 Average, 4 Paeth |
+| `LEVEL` | Rattle zlib 0–10, where 0 stores uncompressed blocks |
+
+## Format support
+
+| Feature | Encode | Decode |
+| --- | --- | --- |
+| 8-bit truecolor, with or without alpha | Yes | Yes |
+| Scanline filters | One selected filter per image | Any combination of the five |
+| Image data | One IDAT chunk | Consecutive IDAT chunks, including empty chunks |
+| Integrity | Writes chunk CRCs and zlib checksum | Checks both and requires the exact decompressed length |
+| Ancillary chunks, palettes, grayscale, 16-bit samples, Adam7, APNG | Unsupported | Rejected |
+
+The decoder accepts the PNG signature followed by IHDR, IDAT data and
+IEND, with no trailing bytes. It rejects other chunks even when a general
+PNG reader could ignore them. An ordinary PNG with a color profile or text
+metadata can therefore return `None`.
+
+Both paths buffer full images. Filtered scanlines including the filter
+bytes are limited to 256 MiB in total. The decoder allows up to 257 MiB of
+combined IDAT payload. These are format limits in this implementation.
+Peak process memory can exceed both, and the CLI reads stdin to EOF before
+validation. Use trusted fixtures for experimentation.
+
+## What is proved
+
+The encoder subtracts a prediction modulo 256. The decoder rebuilds each
+byte from the residual, the preceding row and the bytes already restored
+on its left. For every supported filter, the same preceding row and the
+same positive byte stride, the following identity holds.
+
+```text
+unfilter_row(filter_row(raw, previous), previous) = raw
+```
+
+| Claim | Checked artifact |
+| --- | --- |
+| The incremental checksum follows the reflected CRC-32 recurrence | [Model](png/specs/Crc.antt) · [Implementation](png/src/crc.rt) |
+| Predictions follow the five formulas, including Paeth tie priority | [Model](png/specs/Predict.antt) · [Implementation](png/src/predict.rt) |
+| Both row functions satisfy the same byte reconstruction relation | [Contract](png/specs/Rows.antt) · [Loop invariants](png/proofs/Invariants.antt) · [Proofs](png/proofs/Lib.antt) |
+| The reconstruction relation determines a unique row | [Induction on the reconstructed prefix](png/specs/RoundTrip.antt) |
+| The codec loops terminate and accesses stay within their buffers under Rattle's assumptions | [Layout checks](pngcodec/src/lib.rt) · [Loop invariants](pngcodec/proofs/Invariants.antt) |
+
+The complete PNG file round trip is **tested**. A proof that the container,
+header interpretation, compression and rows compose into an end-to-end
+PNG round trip remains open. The CLI has no functional I/O theorem.
+Rattle is a research preview with known limitations, including resource
+exhaustion. See its [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)
+before relying on any proof.
+
+## Build and test
+
+Use x86-64 Linux with AVX2, Bash, Bazel 9.3.1 and Python 3.9 or later.
+The Python tests use only the standard library. The Bazel module expects
+sibling checkouts of `rattle` and `rattle-png`.
+
+```sh
+git clone https://github.com/anthropics/rattle.git
+git -C rattle checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
+git clone https://github.com/image-rt/rattle-png.git
+```
+
+[Build the compiler from source](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source)
+first. Bootstrap can take several hours. If `rattle/rattle/build/rattle`
+already exists at this revision, reuse it.
+
+```sh
+cd rattle-png
+./check.sh
+python3 tests/check_proofs.py
+```
+
+`check.sh` builds the CLI and checks the library proofs, native tests and
+interoperability suite. Both commands honor `BAZEL` and otherwise look for
+`../rattle/rattle/build/bazel` before using `bazel` on PATH.
+
+## Library targets
+
+| Bazel target | Public API |
+| --- | --- |
+| [`//png`](png/src/lib.rt) | `has_signature`, `crc32`, `paeth`, `predict`, `filter_row`, `unfilter_row` |
+| [`//pngcodec`](pngcodec/src/lib.rt) | [`encode`](pngcodec/src/write.rt) returns `Option<Vec<u8>>`. [`decode`](pngcodec/src/read.rt) returns `Option<Image>` with width, height, channels and pixels. |
+| [`//cli:rpng`](cli/src/main.rt) | stdin/stdout adapter |
+
+## Test coverage
+
+- [Native tests](png/src/tests.rt) include checksum vectors, chunked CRC
+  updates, Paeth ties, exact residual bytes and empty rows. The codec tests
+  also cover allocation limits, invalid inputs and both pixel layouts.
+- [Independent Python checks](tests/test_png.py) cover 110 combinations
+  of channel count, filter and level, using signed Paeth distances and
+  Python zlib. They exercise multi-block streams, mixed filters and IDAT
+  boundaries down to one compressed byte per chunk.
+- Rejection tests cover every truncation and a bit flip at every byte
+  position of a small valid image, malformed headers, invalid chunk
+  ordering, wrong decompressed lengths and bad checksums.
+- [Proof regression checks](tests/check_proofs.py) change the CRC
+  polynomial, a Paeth tie and each direction of the filter arithmetic
+  in isolated temporary packages. Each change must fail its own proof.
