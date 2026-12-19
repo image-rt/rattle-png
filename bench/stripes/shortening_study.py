@@ -42,6 +42,18 @@ def mirror(dims, raw):
     return bytes(out)
 
 
+def undiscounted(dims, shift, whole, choices):
+    """Replay the same stripe decisions using Whole4 at the original prices."""
+    chunks = []
+    for flag, (a, rows), (b, other) in zip(choices, parts(shift, dims), parts(whole, dims), strict=True):
+        if rows != other:
+            raise ValueError("different stripe boundaries")
+        chunks.append(b if flag == "W" else a)
+    # Keep the separate zlib header and Adler-32 IDATs plus IEND.
+    header = len(run.png_header(dims)) + 14
+    return shift[:header] + b"".join(chunks) + shift[-28:]
+
+
 def check(folder, dims, raw, recovery=False):
     drivers = RECOVERY_PATHS if recovery else DRIVERS
     source, png = folder / "raw", folder / "check.png"
@@ -58,6 +70,8 @@ def check(folder, dims, raw, recovery=False):
         choices.append("W" if take else "S")
     if len(choices) != 8:
         raise ValueError("expected eight stripes")
+    if recovery:
+        encoded.append(undiscounted(dims, encoded[0], encoded[drivers.index("whole4")], choices))
     for image in encoded:
         png.write_bytes(image)
         if run.invoke("image-png", "decode", dims, 6, png)[0] != raw:
@@ -66,7 +80,7 @@ def check(folder, dims, raw, recovery=False):
 
 
 def report(rows, recovery=False):
-    drivers = RECOVERY_PATHS if recovery else DRIVERS
+    drivers = (*RECOVERY_PATHS, "undiscounted") if recovery else DRIVERS
     sets = SETS + ("mirrored",) if recovery else SETS
     groups = defaultdict(dict)
     for row in rows:
@@ -80,8 +94,13 @@ def report(rows, recovery=False):
         if recovery and any(row["shift4"+s] != row["shift"+s] for s in ("", "_sha256")):
             raise ValueError("Shift4 changed the bitstream")
         for flag, name in (("W", drivers[1]), ("S", "shift")):
-            if choices == flag * 8 and any(row[name+s] != row[drivers[2]+s] for s in ("", "_sha256")):
+            if choices != flag * 8:
+                continue
+            if any(row[name+s] != row[drivers[2]+s] for s in ("", "_sha256")):
                 raise ValueError("inconsistent uniform choice")
+            base = "whole4" if flag == "W" else "shift"
+            if recovery and any(row[base+s] != row["undiscounted"+s] for s in ("", "_sha256")):
+                raise ValueError("inconsistent replay")
         groups[group][key] = row
     if not groups or any(groups[k].keys() != groups["original"].keys() for k in sets):
         raise ValueError("missing comparison")
@@ -143,7 +162,7 @@ def main():
         parser.error("--timings requires a decision report")
     if not all((args.photos, args.extra, args.unseen)):
         parser.error("supply all image directories")
-    drivers = RECOVERY_PATHS if args.recovery else DRIVERS
+    drivers = (*RECOVERY_PATHS, "undiscounted") if args.recovery else DRIVERS
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["group", "image", "set", "input_sha256", "original", *drivers,
                      *(d+"_sha256" for d in drivers), "choices"])

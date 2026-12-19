@@ -77,12 +77,14 @@ class Recovery(unittest.TestCase):
                 summarize(rows)
 
     def test_decision_controls(self):
+        paths = (*RECOVERY_PATHS, "undiscounted")
         rows = [dict(group="photos", image="x", set=label, original=100, choices="W"*8,
-                     **dict.fromkeys(RECOVERY_PATHS, 101), **{d+"_sha256": "ok" for d in RECOVERY_PATHS})
+                     **dict.fromkeys(paths, 101), **{d+"_sha256": "ok" for d in paths})
                 for label in (*SETS, "mirrored")]
         with redirect_stdout(StringIO()):
             report(rows, recovery=True)
-            for last in ([], [dict(rows[-1], quarter_sha256="bad")], [dict(rows[-1], shift4=100)]):
+            for last in ([], [dict(rows[-1], quarter_sha256="bad")], [dict(rows[-1], shift4=100)],
+                         [dict(rows[-1], undiscounted_sha256="bad")]):
                 with self.assertRaises(ValueError):
                     report(rows[:-1] + last, recovery=True)
 
