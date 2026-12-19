@@ -344,6 +344,13 @@ and 0.39% over 48 more. Mean latency rose 1.30% in the first
 study and fell 2.88% in the second. All four parallel builds
 preserved Shift 8 output and peaked within 12 KiB of each other.
 
+[Skipping per-position cover checks](bench/results/settle.md)
+removed **24.93% of branches** with Plain 8 on landscape photos.
+Over 240 matched rounds on all 24 Kodak images it used 0.15%
+less CPU time than Single Write and took 0.23% longer on average.
+Peak memory stayed within 12 KiB across all four parallel builds.
+Single Write remains the experimental reference.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
