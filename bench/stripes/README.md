@@ -1361,3 +1361,52 @@ of repeated Paeth residuals. It verifies identical PNG bytes and
 decodes each reference before collecting counters. The photo
 study rotates all six builds forward and backward in 12 rounds.
 Use complete rotations when comparing mean, CPU and P95 times.
+
+## Reverse planning without cover checks on ordinary parts
+
+Single Write settles a 4,096-byte part backwards, checking the high
+bit of each step. A marked step covers a range of positions. All
+other steps compare a match, its shorter alternative and a literal.
+
+* [Roll 8](layout/roll8.patch) keeps the per-position checks and
+  unrolls eight positions at a time. If a marker appears, the
+  cursor moves past only the steps already settled.
+* [Plain 4](layout/plain4.patch) starts each part with a fresh flag.
+  When `lengthen` emits a cover marker, the flag switches off for
+  the rest of the part. Marked parts use Single Write's original
+  loop. Ordinary parts settle four steps without checking markers.
+* [Plain 8](layout/plain8.patch) widens the ordinary loop to eight.
+  The fallback still handles four positions at a time.
+
+Both ordinary loops process the last group down to position zero.
+The split for this group starts one word before the first step.
+The fused table leaves two words between prices and steps. Rattle
+checks the split, reads and writes, and the loop measure. The
+`ordinary` contract checks both length limits. Its two negative
+tests admit a backward reach of 16 or a forward length of 240.
+The tests compare the actual output and exercise transitions
+between ordinary and marked parts.
+
+With the serial controls and image sets used above, run
+
+```sh
+python3 bench/stripes/build.py --writes singlewrite
+for mode in roll8 plain4; do
+    python3 bench/stripes/build.py --settle "$mode"
+done
+python3 bench/stripes/build.py --settle plain8 --check-proof
+python3 bench/stripes/test_settle.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --settle "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --settle "${inputs[@]}" > .work/settle-sizes.csv
+taskset -c 5 python3 bench/stripes/reach_study.py --settle > .work/settle-runs.csv
+taskset -c 0-15 python3 bench/stripes/branch_study.py --settle --photos /path/to/kodak > .work/settle-profile.csv
+for seed in 8340 8341 8342 8343 8350 8351; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --settle --waits --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/settle-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --settle --rounds 8 \
+    --photos /path/to/kodak > .work/settle-hw.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --settle --memory-ops --rounds 8 \
+    --photos /path/to/kodak > .work/settle-ops.csv
+```
