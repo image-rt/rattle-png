@@ -88,7 +88,28 @@ fn four(state: u32, a: u8, b: u8, c: u8, d: u8,
     x ^ (y ^ (z ^ w))
 }
 
-// Each slice contributes independently to the state after four bytes.
+// Eight independent lookups. The low half also advances through the
+// high half's four positions, whose own contribution starts at zero.
+#[inline]
+fn block(state: u32, a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8,
+         t0: &[u32; 256], t1: &[u32; 256], t2: &[u32; 256], t3: &[u32; 256],
+         t4: &[u32; 256], t5: &[u32; 256], t6: &[u32; 256], t7: &[u32; 256]) -> u32
+    requires {
+        (model.layer 0 t0.now 256) × (model.layer 1 t1.now 256) ×
+        (model.layer 2 t2.now 256) × (model.layer 3 t3.now 256) ×
+        (model.layer 4 t4.now 256) × (model.layer 5 t5.now 256) ×
+        (model.layer 6 t6.now 256) × (model.layer 7 t7.now 256)
+    }
+    ensures { result ≡ model.word (model.word state a b c d) e f g h }
+{
+    let x = fetch(t7, 7, state, a);
+    let y = fetch(t6, 6, state >> 8, b);
+    let z = fetch(t5, 5, state >> 16, c);
+    let w = fetch(t4, 4, state >> 24, d);
+    let high = four(0, e, f, g, h, t0, t1, t2, t3);
+    (x ^ (y ^ (z ^ w))) ^ high
+}
+
 fn large(seed: u32, bytes: &[u8], t0: &[u32; 256]) -> u32
     requires { (model.entries t0.now 256) × (model.layer 0 t0.now 256) }
     ensures { result ≡ model.crc seed bytes.now }
@@ -96,10 +117,15 @@ fn large(seed: u32, bytes: &[u8], t0: &[u32; 256]) -> u32
     let t1 = extend(t0, t0, 0);
     let t2 = extend(t0, &t1, 1);
     let t3 = extend(t0, &t2, 2);
+    let t4 = extend(t0, &t3, 3);
+    let t5 = extend(t0, &t4, 4);
+    let t6 = extend(t0, &t5, 5);
+    let t7 = extend(t0, &t6, 6);
     let mut state = !seed;
     let mut rest = bytes;
-    while let [a, b, c, d, tail @ ..] = rest {
-        state = four(state, *a, *b, *c, *d, t0, &t1, &t2, &t3);
+    while let [a, b, c, d, e, f, g, h, tail @ ..] = rest {
+        state = block(state, *a, *b, *c, *d, *e, *f, *g, *h,
+                      t0, &t1, &t2, &t3, &t4, &t5, &t6, &t7);
         rest = tail;
     }
     small(!state, rest)
@@ -123,11 +149,11 @@ pub fn crc32(seed: u32, bytes: &[u8]) -> u32
 fn compare_with_bit_recurrence()
     panics_only_if { ⊤ }
 {
-    let mut bytes = [0u8; 4100];
-    for i in 0..4100 {
+    let mut bytes = [0u8; 4103];
+    for i in 0..4103 {
         bytes[i] = (i % 256) as u8;
     }
-    for n in [511, 512, 513, 4095, 4096, 4097, 4098, 4099, 4100] {
+    for n in [511, 512, 513, 4095, 4096, 4097, 4098, 4099, 4100, 4101, 4102, 4103] {
         assert!(n >= 3 && n <= bytes.len());
         let expected = small(0x12345678, &bytes[..n]);
         assert!(crc32(0x12345678, &bytes[..n]) == expected);

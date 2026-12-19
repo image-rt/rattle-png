@@ -1,0 +1,125 @@
+-- Algebra for slicing the same bit recurrence into independent byte lookups.
+from Rattle.png.specs.Crc use step, bit, power, delay, word as consume
+from RattleGenerated.Prelude use ℕ, bit_xor, ◌%◌, ◌/◌, ◌*◌, ◌+◌, ◌≡◌, ◌<◌
+from native.Bits use
+  bit_xor_step, bit_xor_assoc, bit_xor_comm, bit_xor-zero, mul-two-pow-bit_xor,
+  bit_xor_cancel_right, bit_xor-div-two-pow
+from std.Path use ap, sym, ◌∙◌
+
+swap : (a b p : ℕ) → bit_xor (bit_xor a b) p ≡ bit_xor (bit_xor a p) b
+swap a b p = bit_xor_assoc _ _ _ ∙ ap (bit_xor _) (bit_xor_comm _ _) ∙ sym (bit_xor_assoc _ _ _)
+
+-- Even high bits move down without changing this step's polynomial choice.
+shift : (a b : ℕ) → bit (bit_xor a (b * 2)) ≡ bit_xor (bit a) b
+shift a b =
+  let x = bit_xor a (b * 2) in
+  let low : x % 2 ≡ a % 2 = omega (bit_xor_step a (b * 2)) in
+  let high : x / 2 ≡ bit_xor (a / 2) b = grind_qf (bit_xor_step a (b * 2)) in
+  grind_qf only (low, high, swap (a / 2) b 0xedb88320)
+
+abbrev pub eight : ℕ → ℕ
+eight a = bit (bit (bit (bit (bit (bit (bit (bit a)))))))
+
+shift8 : (a b : ℕ) → eight (bit_xor a (b * 256)) ≡ bit_xor (eight a) b
+shift8 a b =
+  let s1 = shift a (b * 2 * 2 * 2 * 2 * 2 * 2 * 2) in
+  let s2 = ap bit s1 ∙ shift (bit a) (b * 2 * 2 * 2 * 2 * 2 * 2) in
+  let s3 = ap bit s2 ∙ shift (bit (bit a)) (b * 2 * 2 * 2 * 2 * 2) in
+  let s4 = ap bit s3 ∙ shift (bit (bit (bit a))) (b * 2 * 2 * 2 * 2) in
+  let s5 = ap bit s4 ∙ shift (bit (bit (bit (bit a)))) (b * 2 * 2 * 2) in
+  let s6 = ap bit s5 ∙ shift (bit (bit (bit (bit (bit a))))) (b * 2 * 2) in
+  let s7 = ap bit s6 ∙ shift (bit (bit (bit (bit (bit (bit a)))))) (b * 2) in
+  let s8 = ap bit s7 ∙ shift (bit (bit (bit (bit (bit (bit (bit a))))))) b in
+  let scale : b * 256 ≡ b * 2 * 2 * 2 * 2 * 2 * 2 * 2 * 2 = omega in
+  ap (λ n. eight (bit_xor a n)) scale ∙ s8
+
+pub lookup : (x : ℕ) → bit_xor (step (x % 256) 0) (x / 256) ≡ eight x
+lookup x =
+  let lo = x % 256 in
+  let hi = x / 256 in
+  let join : bit_xor lo (hi * 256) ≡ x =
+    bit_xor_comm _ _ ∙ mul-two-pow-bit_xor 8 hi lo omega ∙ omega in
+  ap (λ n. bit_xor (eight n) hi) (bit_xor-zero lo) ∙ sym (shift8 lo hi) ∙ ap eight join
+
+linear : (a b : ℕ) → bit (bit_xor a b) ≡ bit_xor (bit a) (bit b)
+linear a b =
+  let x = a / 2 in
+  let y = b / 2 in
+  let p : ℕ = 0xedb88320 in
+  let both : bit_xor (bit_xor x p) (bit_xor y p) ≡ bit_xor x y =
+    sym (bit_xor_assoc _ _ _) ∙ ap (λ z. bit_xor z p) (swap x p y) ∙ bit_xor_cancel_right _ _ in
+  let left : bit_xor (bit_xor x p) y ≡ bit_xor (bit_xor x y) p = swap x p y in
+  let right = bit_xor_assoc x y p in
+  let low : bit_xor a b % 2 ≡ (a % 2 + b % 2) % 2 = omega (bit_xor_step a b) in
+  let high = bit_xor-div-two-pow 1 a b in
+  grind_qf only (low, high, both, left, right)
+
+-- Each zero byte shifts every existing contribution forward by one layer.
+abbrev Linear : (ℕ → ℕ) → Type 0
+Linear f = (a b : ℕ) → f (bit_xor a b) ≡ bit_xor (f a) (f b)
+
+twice : (f : ℕ → ℕ) → Linear f → Linear (λ x. f (f x))
+twice f law a b = ap f (law a b) ∙ law (f a) (f b)
+
+linear8 : Linear eight
+linear8 = twice _ (twice _ (twice bit linear))
+
+push : (x y a : ℕ) → step (bit_xor x y) a ≡ bit_xor (step x 0) (step y a)
+push x y a =
+  ap eight (bit_xor_assoc x y a) ∙ linear8 x (bit_xor y a)
+  ∙ ap (λ z. bit_xor (eight z) (step y a)) (sym (bit_xor-zero x))
+
+abbrev index : ℕ → ℕ → ℕ
+index x a = bit_xor x a % 256
+
+split-byte : (x a : ℕ) → a < 256 →
+  step x a ≡ bit_xor (power 0 (index x a)) (x / 256)
+unfolding power
+split-byte x a small =
+  let zero : a / 256 ≡ 0 = omega small in
+  let high : bit_xor x a / 256 ≡ x / 256 =
+    bit_xor-div-two-pow 8 x a ∙ ap (bit_xor _) zero ∙ bit_xor-zero _ in
+  sym (lookup (bit_xor x a)) ∙ ap (bit_xor _) high
+
+-- After four input bytes all 32 original state bits have shifted out.
+pub word : (x a b c d : ℕ) → x < 4294967296 → a < 256 → b < 256 → c < 256 → d < 256 →
+  step (step (step (step x a) b) c) d ≡
+    bit_xor (power 3 (index x a)) (bit_xor (power 2 (index (x / 256) b))
+      (bit_xor (power 1 (index (x / 65536) c)) (power 0 (index (x / 16777216) d))))
+unfolding power
+word x a b c d fits sa sb sc sd =
+  let y = x / 256 in
+  let z = x / 65536 in
+  let w = x / 16777216 in
+  let yz : y / 256 ≡ z = omega in
+  let zw : z / 256 ≡ w = omega in
+  let end : w / 256 ≡ 0 = omega fits in
+  let u = power 0 (index x a) in
+  let v = power 0 (index y b) in
+  let t = power 0 (index z c) in
+  let s1 = split-byte x a sa in
+  let s2 = ap (λ n. step n b) s1 ∙ push u y b
+    ∙ ap (bit_xor _) (split-byte y b sb ∙ ap (bit_xor _) yz) in
+  let s3 = ap (λ n. step n c) s2 ∙ push (step u 0) (bit_xor v z) c
+    ∙ ap (bit_xor _) (push v z c ∙ ap (bit_xor _) (split-byte z c sc ∙ ap (bit_xor _) zw)) in
+  ap (λ n. step n d) s3 ∙ push (step (step u 0) 0) (bit_xor (step v 0) (bit_xor t w)) d
+    ∙ ap (bit_xor _) (push (step v 0) (bit_xor t w) d
+      ∙ ap (bit_xor _) (push t w d
+        ∙ ap (bit_xor _) (split-byte w d sd ∙ ap (bit_xor _) end ∙ bit_xor-zero _)))
+
+delay-linear : Linear delay
+delay-linear = twice _ (twice (λ x. step x 0) (λ x y. push x y 0))
+
+pub combine : (x a b c d : ℕ) →
+  consume x a b c d ≡ bit_xor (delay x) (consume 0 a b c d)
+combine x a b c d =
+  let s1 = ap (λ n. step n a) (sym (bit_xor-zero x)) ∙ push x 0 a in
+  let s2 = ap (λ n. step n b) s1 ∙ push _ _ b in
+  let s3 = ap (λ n. step n c) s2 ∙ push _ _ c in
+  ap (λ n. step n d) s3 ∙ push _ _ d
+
+pub distribute : (x y z w : ℕ) →
+  delay (bit_xor x (bit_xor y (bit_xor z w))) ≡
+  bit_xor (delay x) (bit_xor (delay y) (bit_xor (delay z) (delay w)))
+distribute x y z w =
+  delay-linear x _ ∙ ap (bit_xor _) (delay-linear y _ ∙ ap (bit_xor _) (delay-linear z w))

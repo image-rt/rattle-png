@@ -26,3 +26,9 @@ power (suc k) j = step (power k j) 0
 
 abbrev pub layer : ℕ → List ℕ → ℕ → Type 0
 layer k table n = (j : ℕ) → j < n → get_or table j 0 ≡ power k j
+
+abbrev pub word : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+word x a b c d = step (step (step (step x a) b) c) d
+
+abbrev pub delay : ℕ → ℕ
+delay x = word x 0 0 0 0
