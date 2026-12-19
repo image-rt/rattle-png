@@ -16,7 +16,9 @@ class Rank(unittest.TestCase):
                 for t in (1, 2) for name in PHOTOS]
         out = StringIO()
         with redirect_stdout(out):
-            report(rows)
+            report(rows, "kodim20")
+        self.assertIn("kodim20 work_us 8.0 7.0 6.0 5.0 4.0 3.0 2.0 1.0", out.getvalue())
+        self.assertIn("kodim20 mean_cpu_us max_cpu_us 4.5 8.0", out.getvalue())
         self.assertIn("11.0 4.5 8.0 4.5 8.0 1.0 24", out.getvalue())
         for bad in (rows[1:], rows + rows[:1], rows[:24], rows[:-1] + [dict(rows[-1], cpu_ns=35999)],
                     rows[:-1] + [dict(rows[-1], rank0=2000, rank1=1000)],
