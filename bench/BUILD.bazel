@@ -3,6 +3,10 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "driver",
     o3 = True,
+    processor = select({
+        "@rattle//examples/zlib:assembly": "x86-64-v4+vbmi2+vnni+vpopcntdq",
+        "//conditions:default": "",
+    }),
     whole_program = True,
     deps = [
         "//png",
