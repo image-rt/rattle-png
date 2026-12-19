@@ -13,7 +13,7 @@ from series import cpu_delta, invoke, run
 from team_report import summarize
 from test_lanes import retry_frame
 from test_team_report import fixtures
-from workspace_study import VARIANTS, report
+from workspace_study import LEAN as LEAN_DRIVERS, VARIANTS, batches, report
 
 
 class Accounting(unittest.TestCase):
@@ -63,6 +63,25 @@ class Accounting(unittest.TestCase):
             rows[-1]["output_sha256"] = "different"
             with self.assertRaisesRegex(ValueError, "changed frame"):
                 report(rows, reference)
+
+    def test_long_sequences_and_cross_batch_identity(self):
+        dims = 768, 512, 3
+        frames = {group: [name for name, _ in batch] for group, _, batch in
+                  batches({("photos", dims): [("a", b"a"), ("b", b"b")]}, extended=True)}
+        self.assertEqual(frames["cycle"], ["a", "black", "noise0", "b", "black", "noise1"] * 2)
+        self.assertEqual(frames["reverse"], frames["cycle"][::-1])
+        reference = [dict(policy="fixed", image="one", group="photos",
+                          input_sha256="raw", output_sha256="png", bytes=90)]
+        rows = [dict(reference[0], driver=driver, mask=mask, width=6, height=2, channels=3,
+                     group=group, position=0, trial=1, peak_kib=3500)
+                for driver, mask in LEAN_DRIVERS for group in frames]
+        with redirect_stdout(StringIO()):
+            report(rows, reference, lean=True)
+            with self.assertRaisesRegex(ValueError, "incomplete trials"):
+                report([r for r in rows if r["group"] != "cycle"], reference, lean=True)
+            with self.assertRaisesRegex(ValueError, "same pixels"):
+                report([dict(r, bytes=91) if r["group"] == "noise" else r for r in rows],
+                       reference, lean=True)
 
     def test_trailer_required_and_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
