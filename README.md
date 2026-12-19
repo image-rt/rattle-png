@@ -242,6 +242,13 @@ Across 96 rounds it reached **10.06×** over warmed v0.1.0 and
 cleared 10×. CPU time and P95 rose slightly. All 52 PNGs matched
 the previous experiment and peak RSS stayed below 8 MiB.
 
+A [follow-up on SIMD in the reverse planner](bench/results/suffix.md)
+tested the same controls under heavy host load. Checking eight cover
+flags together reduced pooled latency by **6.0%** against handoff
+but raised CPU time by 1.7%. Computing two suffix minima together
+increased CPU time in all three sweeps. The fastest pooled result
+was **2.41×** over warmed v0.1.0 under these conditions.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

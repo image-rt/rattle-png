@@ -608,3 +608,62 @@ user-space hardware counters. It runs 108 frames per process and
 sends PNG output to the null device. The paired and transition runs
 above capture complete PNGs. Reporting from archived CSVs requires
 neither the hardware nor access to the original photos.
+
+## Paired suffix costs and cover flags
+
+The [suffix experiment](../results/suffix.md) compares two uses of SIMD in
+the reverse DEFLATE planner. It reuses the handoff build and Quads
+from the [cost study](#deflate-loop-costs) as controls. Each patch
+changes only the isolated copy of `wide_plan.rt`.
+
+* [Ordered](suffix/ordered.patch) checks two adjacent positions for
+  a covering match, computes both match costs, then settles the two
+  literal choices from right to left.
+* [Dual](suffix/dual.patch) expands the earlier position into three
+  alternatives. Take a match, emit a literal followed by a match,
+  or emit two literals and pay the cost after the pair.
+* [Pair](suffix/pair.patch) takes the two unsigned minima together
+  in a `u64x2` vector and writes both costs and both tagged choices.
+* [Guards](suffix/guards.patch) starts from handoff. It combines two
+  four-lane vectors to test eight cover flags. When none are set it
+  runs eight ordered scalar steps without checking each flag again.
+
+A full match consumes at least three bytes. A shortened three-byte
+match has a prohibitive price. The match alternatives that can win
+therefore use suffixes beyond the pair. A covering match can change
+earlier positions, so each variant returns to the original ordered
+path when it encounters one. The end of the loop also uses that path.
+
+The [independent Z3 model](suffix/prove.py) checks that expanding
+the scalar minimum preserves the full 64-bit choice. The high word
+holds the cost and the low word breaks ties. The model treats both
+match candidates as fixed, assumes nonnegative inputs below 2⁶²
+and a suffix with zero low word, and assigns both literals tag 1.
+These bounds leave room for three terms. Z3 must find counterexamples
+if either of the two discarded tags is kept. This proof covers the
+algebra under those assumptions. It does not establish that every
+planner input meets them or verify the generated machine code.
+
+Build the serial controls, `--handoff` and `--cost quads` first.
+The optional model uses uv to run the script with its pinned Z3
+dependency. Rattle checks the actual DEFLATE and memory contracts.
+The negative proof test weakens the minimum index for a pair from
+two to one and requires verification to fail.
+
+```sh
+for variant in ordered dual guards; do
+    python3 bench/stripes/build.py --suffix "$variant"
+done
+python3 bench/stripes/build.py --suffix pair --check-proof
+uv run bench/stripes/suffix/prove.py
+python3 bench/stripes/test_suffix.py
+for id in a b c; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --suffix \
+        --photos /path/to/kodak --rounds 16 --output ".work/suffix-$id.csv"
+done
+taskset -c 0-15 python3 bench/stripes/workspace_study.py --suffix --timed \
+    --photos /path/to/kodak --extra /path/to/medium \
+    --unseen /path/to/reserved-jpegs --rounds 6 > .work/suffix-transitions.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --suffix \
+    --photos /path/to/kodak --rounds 12 > .work/suffix-hw.csv
+```
