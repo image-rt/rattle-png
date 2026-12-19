@@ -76,7 +76,11 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
     diagnostics = {"stripes-lanes": 1 + workers, "stripes-handoff": 2 + 2 * workers}
     if driver in ("stripes-stable", "stripes-narrow", "stripes-shift"):
         diagnostics[driver] = 2 + 2 * workers
-    fields = diagnostics.get(driver, 0) if extra and extra[0] >= 10 else 0
+    mode = extra[0] if extra else 0
+    if driver == "stripes-dispatch":
+        mode %= 100
+        diagnostics[driver] = 2 + 2 * workers
+    fields = diagnostics.get(driver, 0) if mode >= 10 else 0
     cmd = [run.BUILD / driver, op, *map(str, dims), str(arg), str(size), source, *map(str, extra), str(count)]
     results = []
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

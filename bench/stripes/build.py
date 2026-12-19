@@ -223,6 +223,24 @@ def check_tokens(folder, bazel, flags):
     print("Rejected reuse of a token buffer with an unchecked length")
 
 
+def check_participants(driver, bazel, flags):
+    """Omitting the caller would let a group start before routing finishes."""
+    path = driver / "src/team.rt"
+    source = path.read_text()
+    marker = "\n    2 + (n - 2 - i) / groups"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing participant count")
+    path.write_text(source.replace(marker, marker.replace("2 +", "1 +")))
+    try:
+        result = subprocess.run([bazel, "build", *flags, f"//{driver}:stripes"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0 or "error: `team-participants` has goals" not in result.stdout:
+            raise RuntimeError(result.stdout)
+    finally:
+        path.write_text(source)
+    print("Rejected a dispatch group missing its caller")
+
+
 def check_boundary(driver, bazel, flags, shift=False):
     """Moving past the reserved row margin must fail the postcondition."""
     path = driver / "src/team.rt"
@@ -316,6 +334,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--dispatch", action="store_true",
+                      help="release the Shift workers through separate start barriers")
     mode.add_argument("--shift", action="store_true",
                       help="move the first two cuts when a flat stripe precedes two busy stripes")
     mode.add_argument("--probe", choices=("early", "word", "narrow"),
@@ -350,6 +370,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.dispatch:
+            args.shift = True
         if args.shift:
             args.probe = "narrow"
         if args.probe:
@@ -458,6 +480,9 @@ def main():
         if args.shift:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/shift.patch"], check=True)
             binary = "stripes-shift"
+        if args.dispatch:
+            subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/dispatch.patch"], check=True)
+            binary = "stripes-dispatch"
         if args.suffix:
             # Ordered moves the two independent match lookups ahead. Dual
             # expands the recurrence, then pair evaluates it with SIMD.
@@ -492,6 +517,8 @@ def main():
                 check_loop_bound(folder, bazel, flags, "pair" if args.suffix else "batch")
             if workspace:
                 check_tokens(folder, bazel, flags)
+            if args.dispatch:
+                check_participants(driver, bazel, flags)
             if scheduling:
                 check_boundary(driver, bazel, flags, args.shift)
             if not args.single_idat:

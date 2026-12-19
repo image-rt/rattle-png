@@ -1,0 +1,76 @@
+# Apply after shift.patch to group workers at the start of each frame.
+--- a/driver/src/team.rt
++++ b/driver/src/team.rt
+@@ -19,6 +19,7 @@
+     frames: Vec<Mutex<Frame>>,
+     slots: Vec<[Mutex<Option<(Piece, u128, Option<Instant>)>>; 2]>,
+     gate: Barrier,
++    launch: Vec<Barrier>,
+     history: usize,
+     margin: usize,
+     policy: usize,
+@@ -87,6 +88,16 @@
+     assemble(w, h, c, parts, Vec::new())
+ }
+
++// Group i receives lanes i, i + groups, ... through n - 2, plus
++// the caller. Each group has at least one non-caller.
++#[never_panics]
++fn participants(n: usize, i: usize, groups: usize) -> usize
++    requires { (i < groups) × (groups < n) × (n ≤ 16) }
++    ensures { (2 ≤ result) × (result ≤ n) × (result ≡ 2 + (n - 2 - i) / groups) }
++{
++    2 + (n - 2 - i) / groups
++}
++
+ #[unconfined]
+ pub fn run(w: u32, h: u32, c: u8, workers: usize, size: usize, file: File,
+            count: usize, recycle: bool, inplace: bool, mode: usize) {
+@@ -94,6 +105,11 @@
+     assert!(inplace && !recycle && w > 0 && h > 0 && (c == 3 || c == 4));
+     assert!(size <= 268435456 && size + h as usize <= 268435456);
+     assert!(row.checked_mul(h as usize) == Some(size));
++    // Hundreds select the fan-out. Keep Shift's low digits for
++    // the movement limit and optional timing trace.
++    let limit = mode / 100;
++    let mode = mode % 100;
++    assert!(limit > 0 && limit <= 16);
+     assert!(workers > 0 && workers <= 16 && mode <= 14 && mode % 10 <= 4);
+     let n = workers.min(h as usize);
+     let (history, margin) = settings(row, h as usize, n, mode % 10);
+@@ -104,7 +120,15 @@
+                                        left: 0, right: 0 }));
+         slots.push([Mutex::new(None), Mutex::new(None)]);
+     }
+-    let team = Team { history, margin, slots, gate: Barrier::new(n), frames, policy: mode, mask: 15 };
++    // Each non-caller joins exactly one group. The caller joins all
++    // groups, in order, after routing. No group is empty.
++    let groups = n.saturating_sub(1).min(limit);
++    let mut launch = Vec::new();
++    for i in 0..groups {
++        assert!(i < groups && groups < n && n <= 16);
++        launch.push(Barrier::new(participants(n, i, groups)));
++    }
++    let team = Team { launch, history, margin, slots, gate: Barrier::new(n), frames, policy: mode, mask: 15 };
+     serve(&team, w, h, c, 0, size, 0, n, count, Some(file));
+ }
+
+@@ -167,7 +191,17 @@
+             route(team, row);
+         }
+         let setup = if trace { clock.elapsed().as_nanos() } else { 0 };
+-        team.gate.wait();
++        if file.is_some() {
++            for group in &team.launch {
++                group.wait();
++            }
++        } else {
++            // Lock the slot before joining the caller. The caller
++            // cannot begin collection until all groups have arrived.
++            let groups = team.launch.len();
++            assert!(groups > 0);
++            team.launch[lane % groups].wait();
++        }
+         let work = Instant::now();
+         let part = {
+             let mut frame = team.frames[lane].lock();
