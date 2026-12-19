@@ -20,19 +20,33 @@ fn literals(data: &[u8], out: &mut [u8], apart: usize) -> usize
     blocks.finish()
 }
 
-pub fn deflate(data: &[u8], out: &mut [u8], policy: u8) -> usize
+/// First three policies retain adaptive block marks. The remainder use full blocks.
+pub enum Policy {
+    Literals,
+    Sampled,
+    Sparse,
+    Plain,
+    Dense,
+    Quick,
+    Phased,
+    Seeded,
+    Stride,
+}
+
+pub fn deflate(data: &[u8], out: &mut [u8], policy: Policy) -> usize
     requires { deflate_bound (length data.now) ≤ length out.old }
     ensures { Deflated data.now out.new result }
 {
     let size = match policy {
-        0 => literals(data, out, 1024),
-        1 => pairs(data, out, false, 1024),
-        2 => pairs(data, out, true, 1024),
-        3 => literals(data, out, usize::MAX),
-        4 => pairs(data, out, false, usize::MAX),
-        5 => pairs(data, out, true, usize::MAX),
-        6 => phased(data, out, false),
-        _ => phased(data, out, true),
+        Policy::Literals => literals(data, out, 1024),
+        Policy::Sampled => pairs(data, out, false, 1024, false),
+        Policy::Sparse => pairs(data, out, true, 1024, false),
+        Policy::Plain => literals(data, out, usize::MAX),
+        Policy::Dense => pairs(data, out, false, usize::MAX, false),
+        Policy::Quick => pairs(data, out, true, usize::MAX, false),
+        Policy::Phased => phased(data, out, false),
+        Policy::Seeded => phased(data, out, true),
+        Policy::Stride => pairs(data, out, true, usize::MAX, true),
     };
     if size <= data.len() + 5 * (data.len() / 65535 + 1) {
         return size;
@@ -56,7 +70,7 @@ fn probe(data: &[u8], at: usize, heads: &mut [u32], sparse: bool) -> usize
 }
 
 #[inline(always)]
-fn pairs(data: &[u8], out: &mut [u8], sparse: bool, apart: usize) -> usize
+fn pairs(data: &[u8], out: &mut [u8], sparse: bool, apart: usize, tail: bool) -> usize
     ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
 {
     let mut heads = Vec::zeroed(16384);
@@ -72,6 +86,9 @@ fn pairs(data: &[u8], out: &mut [u8], sparse: bool, apart: usize) -> usize
                 if len >= (if sparse { 6 } else { 5 }) {
                     blocks.repeat(distance, len);
                     at += len;
+                    if tail && data.len() - at >= 8 {
+                        probe(data, at - 1, &mut heads, true);
+                    }
                     continue;
                 }
             }
