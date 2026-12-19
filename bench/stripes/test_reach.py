@@ -5,7 +5,8 @@ import random
 import unittest
 
 from branch_study import CYCLE_PERIOD, FRAMES, LENGTHEN, SYMBOLS, cycle_report
-from cost_study import windows
+from cost_study import EVENTS, windows
+import reach_study
 from measure_team import REACH, REACH_DRIVERS, command, placement
 from team_report import summarize
 from test_emission import ShiftOutput
@@ -44,15 +45,30 @@ class Reach(ShiftOutput):
             width = 16384
             frames = []
             for size in (*range(7, 26), 39, 40, 41, 239, 240, 241, 257, 258, 259):
-                row = bytearray()
-                while len(row) < width*c:
-                    repeat = rng.randbytes(size)
-                    row.extend(repeat + b"\x01" + repeat + b"\x02\x03")
-                del row[width*c:]
-                for i in range(c, len(row)):
-                    row[i] = (row[i] + row[i-c]) & 255
-                frames.append(bytes(row))
+                frames.append(reach_study.pixels(str(size), rng, width, c))
             self.compare((width, 1, c), 1, frames + frames[:1], REACH_DRIVERS)
+
+    def test_residual_pairs(self):
+        for size in (7, 8, 11, 12, 24):
+            row = reach_study.pixels(str(size), random.Random(9), 129, 3)
+            raw = bytes((v - (row[i-3] if i >= 3 else 0)) % 256 for i, v in enumerate(row))
+            stride = 2 * size + 3
+            for i in range(0, len(raw)-stride+1, stride):
+                repeat = raw[i:i+size]
+                self.assertEqual(raw[i:i+stride], repeat + b"\x01" + repeat + b"\x02\x03")
+
+    def test_repeat_report(self):
+        rows = [dict(case=case, driver=d, round=i, frames=reach_study.FRAMES,
+                     **dict.fromkeys(EVENTS, (100-j*10) * reach_study.FRAMES))
+                for case in reach_study.CASES for j, d in enumerate(REACH_DRIVERS)
+                for i in range(1, reach_study.ROUNDS+1)]
+        out = StringIO()
+        with redirect_stdout(out):
+            reach_study.report(rows)
+            self.assertIn("mixed stripes-reach4 80 80 80 80 -20.00% 8", out.getvalue())
+            for bad in (rows[:-1], rows*2, [dict(rows[0], frames=1), *rows[1:]]):
+                with self.assertRaises(ValueError):
+                    reach_study.report(bad)
 
     def test_part_edges_and_reuse(self):
         rng = random.Random(8325)

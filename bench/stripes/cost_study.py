@@ -47,6 +47,18 @@ def counters(lines, events=EVENTS):
     return [values[k] for k in events]
 
 
+def count_batch(path, stats, exe, mode, dims, workers, frames, events):
+    group_spec = "{" + ",".join(k + ":u" for k in events) + "}"
+    cmd = ["perf", "stat", "-x", ",", "-o", stats, "-e", group_spec, "--", run.BUILD / exe,
+           "inplace", *map(str, dims), str(workers), str(math.prod(dims)), path, str(mode), str(frames)]
+    result = subprocess.run(cmd, input=b"12" * frames, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, env=dict(os.environ, LC_ALL="C"))
+    markers = result.stderr.splitlines()
+    if result.returncode or len(markers) != frames * 2 or markers[::2] != [b"ready"] * frames:
+        raise RuntimeError((exe, result.stderr[-500:]))
+    return counters(stats.read_text().splitlines(), events)
+
+
 def measure(folder, photos, rounds, drivers=DRIVERS, events=EVENTS):
     path, stats = folder / "raw", folder / "stats"
     frames = [(name, raw) for group, name, dims, raw in run.cases(False, photos)
@@ -57,7 +69,6 @@ def measure(folder, photos, rounds, drivers=DRIVERS, events=EVENTS):
         for _ in range(FRAMES // len(frames)):
             for _, raw in frames:
                 out.write(raw)
-    group_spec = "{" + ",".join(k + ":u" for k in events) + "}"
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "driver", "frames", *events])
     shift = drivers in SHIFT_GROUPS
@@ -65,14 +76,8 @@ def measure(folder, photos, rounds, drivers=DRIVERS, events=EVENTS):
     for i in range(rounds):
         for driver in order(drivers, i):
             exe, (mode,) = command(driver) if shift else (driver, (1,))
-            cmd = ["perf", "stat", "-x", ",", "-o", stats, "-e", group_spec, "--", run.BUILD / exe,
-                   "inplace", *map(str, DIMS), str(workers), str(math.prod(DIMS)), path, str(mode), str(FRAMES)]
-            result = subprocess.run(cmd, input=b"12" * FRAMES, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.PIPE, env=dict(os.environ, LC_ALL="C"))
-            markers = result.stderr.splitlines()
-            if result.returncode or len(markers) != FRAMES * 2 or markers[::2] != [b"ready"] * FRAMES:
-                raise RuntimeError((driver, result.stderr[-500:]))
-            writer.writerow([i + 1, driver, FRAMES, *counters(stats.read_text().splitlines(), events)])
+            counts = count_batch(path, stats, exe, mode, DIMS, workers, FRAMES, events)
+            writer.writerow([i + 1, driver, FRAMES, *counts])
             sys.stdout.flush()
 
 
