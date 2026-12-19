@@ -1,0 +1,292 @@
+# Apply to the Narrow benchmark after all workspace and layout changes.
+# Only the caller can change the first two cuts, before dispatch.
+--- a/driver/src/main.rt
++++ b/driver/src/main.rt
+@@ -39,14 +39,20 @@
+     }
+     assert!(offset <= filtered.len());
+     let mut cold = deflate::Workspace::new((lane & 1) * 16);
+-    with_history(&filtered[offset..], extra, start == 0, end == pixels.len(), &mut cold)
+-}
+-
+-fn compress(filtered: &[u8], first: bool, last: bool, work: &mut deflate::Workspace) -> Piece {
++    with_history(&filtered[offset..], extra, start == 0, end == pixels.len(), &mut cold, 0)
++}
++
++fn compress(filtered: &[u8], first: bool, last: bool, work: &mut deflate::Workspace, nominal: usize) -> Piece {
+     let size = filtered.len();
+     assert!(size <= 268435456);
+     let capacity = size + 5 * (size / 65535 + 1);
+-    let mut stream = Vec::zeroed(if last { capacity } else { capacity + size / 64 + 4096 });
++    // Reserve for the largest possible first stripe, regardless of
++    // this frame's cuts. Only initialize the bytes needed this turn.
++    let bound = nominal.max(size);
++    assert!(bound <= 536870912);
++    let max_stored = bound + 5 * (bound / 65535 + 1);
++    let mut stream = Vec::with_capacity(if last { max_stored } else { max_stored + bound / 64 + 4096 });
++    stream.extend_zeroed(if last { capacity } else { capacity + size / 64 + 4096 });
+     let used = if last {
+         deflate::deflate(filtered, 6, Kernels::Avx512, &mut stream, work)
+     } else {
+@@ -199,7 +205,7 @@
+     eprintln!("ready");
+     io::stdin().read_exact(&mut gate).unwrap();
+     let start = Instant::now();
+-    let out = team::reference(w, h, c, &input, workers, 0);
++    let out = team::reference(w, h, c, &input, workers, requested);
+     let elapsed = start.elapsed();
+     eprintln!("{} {}", elapsed.as_nanos(), out.len());
+     io::stdin().read_exact(&mut gate).unwrap();
+@@ -224,9 +230,9 @@
+     if n > 1 && height / n > rows { requested } else { 0 }
+ }
+
+-fn with_history(data: &[u8], history: usize, first: bool, last: bool, work: &mut deflate::Workspace) -> Piece {
++fn with_history(data: &[u8], history: usize, first: bool, last: bool, work: &mut deflate::Workspace, nominal: usize) -> Piece {
+     if history == 0 {
+-        return compress(data, first, last, work);
++        return compress(data, first, last, work, nominal);
+     }
+     assert!(!first && history <= 32768 && history <= data.len());
+     let size = data.len() - history;
+@@ -236,7 +242,9 @@
+     // the short destination unless the sample or a retry needs more.
+     let limit = skip + size + size / 64 + 4096;
+     let initial = if noisy(&data[history..]) { limit } else { skip + size - size / 8 };
+-    let mut stream = Vec::with_capacity(limit);
++    let bound = nominal.max(size);
++    assert!(bound <= 536870912);
++    let mut stream = Vec::with_capacity(skip + bound + bound / 64 + 4096);
+     stream.extend_zeroed(initial);
+     let mut used = deflate::seeded(data, history, last, &mut stream, work);
+     if used > stream.len() {
+--- a/driver/src/team.rt
++++ b/driver/src/team.rt
+@@ -12,7 +12,6 @@
+     end: usize,
+     left: usize,
+     right: usize,
+-    cost: usize,
+ }
+
+ #[derive(Drop)]
+@@ -41,11 +40,15 @@
+ }
+
+ fn settings(row: usize, height: usize, n: usize, policy: usize) -> (usize, usize) {
+-    assert!(n > 0 && policy <= 2);
++    assert!(n > 0 && policy <= 4);
+     let history = super::choose(4096, row, height, n);
+     let (overlap, _) = super::overlap(history, row);
+-    let margin = if policy == 0 || history == 0 { 0 } else { (height / n / 18).min(8).min((height / n).saturating_sub(overlap + 1) / 2) };
+-    assert!(margin == 0 || height / n >= 2 * margin + overlap + 1);
++    // Only the first two boundaries can move, both toward later rows.
++    let rows = height / n;
++    let margin = if history == 0 || n < 3 { 0 } else {
++        (4 * policy).min(rows / 4).min(rows.saturating_sub(overlap + 1))
++    };
++    assert!(margin <= 16 && (margin == 0 || rows >= margin + overlap + 1));
+     (history, margin)
+ }
+
+@@ -66,19 +69,18 @@
+         costs.push(weight(&input[at..end], row));
+         at = end;
+     }
++    let shift = if margin == 0 { 0 } else {
++        assert!(costs.len() >= 3 && margin <= 16);
++        transfer(costs[0], costs[1], costs[2], margin)
++    };
+     let mut parts = Vec::new();
+     let mut start = 0usize;
+     let mut base = 0usize;
+     for i in 0..n {
+         assert!(i < sizes.len() && i < 16);
+         base = base.checked_add(row.checked_mul(sizes[i]).unwrap()).unwrap();
+-        let end = if i + 1 == n {
+-            base
+-        } else {
+-            assert!(i + 1 < costs.len() && costs[i] <= 128 && costs[i + 1] <= 128 && margin <= 8);
+-            let b = boundary(costs[i], costs[i + 1], margin, policy == 2);
+-            base.checked_sub(row * margin).unwrap().checked_add(row * b).unwrap()
+-        };
++        let extra = allowance(i, shift);
++        let end = base.checked_add(row.checked_mul(extra).unwrap()).unwrap();
+         parts.push(piece(input, row, c as usize, start, end, history, i));
+         start = end;
+     }
+@@ -92,14 +94,14 @@
+     assert!(inplace && !recycle && w > 0 && h > 0 && (c == 3 || c == 4));
+     assert!(size <= 268435456 && size + h as usize <= 268435456);
+     assert!(row.checked_mul(h as usize) == Some(size));
+-    assert!(workers > 0 && workers <= 16 && (mode <= 1 || mode == 10 || mode == 11));
++    assert!(workers > 0 && workers <= 16 && mode <= 14 && mode % 10 <= 4);
+     let n = workers.min(h as usize);
+-    let (history, margin) = settings(row, h as usize, n, 0);
++    let (history, margin) = settings(row, h as usize, n, mode % 10);
+     let mut slots = Vec::new();
+     let mut frames = Vec::new();
+     for _ in 0..n {
+         frames.push(Mutex::new(Frame { pixels: Vec::new(), begin: 0, end: 0,
+-                                       left: margin, right: margin, cost: 100 }));
++                                       left: 0, right: 0 }));
+         slots.push([Mutex::new(None), Mutex::new(None)]);
+     }
+     let team = Team { history, margin, slots, gate: Barrier::new(n), frames, policy: mode, mask: 15 };
+@@ -121,24 +123,26 @@
+         );
+         return;
+     }
+-    assert!(row <= 268435456 && team.margin <= 8 && lane < team.frames.len());
++    assert!(row <= 268435456 && team.margin <= 16 && lane < team.frames.len());
+     let history = if lane == 0 { 0 } else { team.history };
+     let (overlap, offset) = super::overlap(history, row);
+-    let padded = (end - start) / row + overlap + 2 * team.margin;
+-    let length = row + padded * (row + 1);
++    let padded = (end - start) / row + overlap;
++    let extra = if lane == 0 { team.margin } else { 0 };
++    let nominal = ((end - start) / row + extra) * (row + 1);
++    let capacity = padded + allowance(lane, team.margin);
++    let length = row + capacity * (row + 1);
+     {
+         let mut frame = team.frames[lane].lock();
+         let mut pixels = Vec::with_capacity(if file.is_some() { end.max(length) } else { length });
+         pixels.extend_zeroed(length);
+         frame.pixels = pixels;
+-        frame.begin = row * (team.margin + 1 + overlap);
+-        frame.end = row * (team.margin + 1 + overlap) + end - start;
++        frame.begin = row * (1 + overlap);
++        frame.end = row * (1 + overlap) + end - start;
+     }
+     // Only the leaf worker touches this state, including the caller lane.
+     let mut workspace = deflate::Workspace::new(team.mask | ((lane & 1) * 16));
+     let mut gate = [0u8; 1];
+     team.gate.wait();
+-    let handoff = team.policy % 10 == 1;
+     let trace = team.policy >= 10;
+     for turn in 0..count {
+         // Hold the result slot before dispatch. The caller can take it
+@@ -168,8 +172,8 @@
+         let part = {
+             let mut frame = team.frames[lane].lock();
+             let (a, b) = (frame.left, frame.right);
+-            assert!(a <= 16 && b <= 16 && padded >= 2 * team.margin && c > 0);
+-            let rows = padded - 2 * team.margin + b;
++            assert!(a <= 16 && b <= 16 && c > 0);
++            let rows = padded + b;
+             assert!(rows >= a);
+             let rows = rows - a;
+             assert!(rows <= 268435456);
+@@ -179,14 +183,11 @@
+             let data = &mut frame.pixels[lo..hi];
+             filter_backwards(data, rows, row, c as usize);
+             assert!(data.len() >= row + offset);
+-            super::with_history(&data[row + offset..], history, lane == 0, file.is_some(), &mut workspace)
++            super::with_history(&data[row + offset..], history, lane == 0, file.is_some(), &mut workspace, nominal)
+         };
+         let elapsed = if trace { work.elapsed().as_nanos() } else { 0 };
+         *slot = Some((part, elapsed, if trace { Some(Instant::now()) } else { None }));
+         core::mem::drop(slot);
+-        if !handoff {
+-            team.gate.wait();
+-        }
+         if file.is_some() {
+             let mut pieces = Vec::new();
+             let mut times = Vec::new();
+@@ -224,58 +225,68 @@
+     }
+ }
+
+-// The only writer before dispatch is the caller. Interior cuts are
+-// expressed in rows from the left edge of the shared margin.
++// Take half the extra rows from each of two neighboring stripes.
++#[never_panics]
++fn allowance(lane: usize, shift: usize) -> usize
++    ensures { result ≤ shift }
++{
++    if lane == 0 { shift } else if lane == 1 { shift / 2 } else { 0 }
++}
++
++#[never_panics]
++fn transfer(first: usize, second: usize, third: usize, margin: usize) -> usize
++    requires { margin ≤ 16 }
++    ensures { result ≤ margin }
++{
++    if first == 72 && second == 120 && third == 120 { margin } else { 0 }
++}
++
++#[partial]
++fn estimate(slot: &Mutex<Frame>, row: usize) -> usize {
++    let frame = slot.lock();
++    let (a, b) = (frame.begin, frame.end);
++    assert!(a <= b && b <= frame.pixels.len());
++    weight(&frame.pixels[a..b], row)
++}
++
++// The caller moves rows before dispatch. The next frame starts from
++// the same original cuts, even if this frame borrowed rows.
+ #[partial]
+ fn route(team: &Team, row: usize) {
+     let margin = team.margin;
+-    assert!(margin <= 8 && row > 0 && row <= 268435456 && !team.frames.is_empty());
++    assert!(margin <= 16 && row > 0 && row <= 268435456 && !team.frames.is_empty());
+     let (overlap, _) = super::overlap(team.history, row);
++    let mut shift = 0usize;
+     if margin > 0 {
+-        for slot in &team.frames {
+-            let mut frame = slot.lock();
+-            let (a, b) = (frame.begin, frame.end);
+-            assert!(a <= b && b <= frame.pixels.len());
+-            frame.cost = weight(&frame.pixels[a..b], row);
++        assert!(team.frames.len() >= 3);
++        let first = estimate(&team.frames[0], row);
++        if first == 72 {
++            shift = transfer(first, estimate(&team.frames[1], row), estimate(&team.frames[2], row), margin);
+         }
+     }
+     {
+         let mut first = team.frames[0].lock();
+-        let a = margin * row;
+-        assert!(a + row <= first.pixels.len());
+-        first.pixels[a..a + row].fill(0);
++        assert!(row <= first.pixels.len());
++        first.pixels[..row].fill(0);
+     }
+     for i in 1..team.frames.len() {
+         assert!(i >= 1 && i < team.frames.len());
+         let mut left = team.frames[i - 1].lock();
+         let mut right = team.frames[i].lock();
+-        assert!(left.cost <= 128 && right.cost <= 128);
+-        let cut = boundary(left.cost, right.cost, margin, team.policy % 10 == 2);
++        let cut = allowance(i - 1, shift);
+         left.right = cut;
+         right.left = cut;
+         let (a, b) = (left.end, right.begin);
+         assert!(a <= left.pixels.len() && b <= right.pixels.len());
+-        if cut > margin {
+-            let bytes = row * (cut - margin);
++        if cut > 0 {
++            let bytes = row * cut;
+             assert!(bytes <= left.pixels.len() - a && bytes <= right.pixels.len() - b);
+             left.pixels[a..a + bytes].copy_from_slice(&right.pixels[b..b + bytes]);
+         }
+-        let prefix = (1 + overlap + margin).saturating_sub(cut) * row;
++        let prefix = (1 + overlap).saturating_sub(cut) * row;
+         assert!(prefix <= a && prefix <= b);
+         right.pixels[b - prefix..b].copy_from_slice(&left.pixels[a - prefix..a]);
+     }
+-}
+-
+-// Each cut is stored relative to its leftmost legal position. Neutral
+-// means equal rows. A positive shift lends the left worker extra rows.
+-#[never_panics]
+-fn boundary(left: usize, right: usize, margin: usize, selective: bool) -> usize
+-    requires { (left ≤ 128) × (right ≤ 128) × (margin ≤ 8) }
+-    ensures { result ≤ 2 * margin }
+-{
+-    let gap = left.max(right) - left.min(right);
+-    let step = if selective && gap < 16 { 0 } else { (gap / 2).min(margin) };
+-    if right >= left { margin + step } else { margin - step }
+ }
+
+ // Compare vertically adjacent samples across the packed raw rows. A

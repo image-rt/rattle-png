@@ -223,18 +223,21 @@ def check_tokens(folder, bazel, flags):
     print("Rejected reuse of a token buffer with an unchecked length")
 
 
-def check_boundary(driver, bazel, flags):
+def check_boundary(driver, bazel, flags, shift=False):
     """Moving past the reserved row margin must fail the postcondition."""
     path = driver / "src/team.rt"
     source = path.read_text()
-    marker = "margin + step }"
+    if shift:
+        marker, changed, function = "120 { margin }", "120 { margin + 1 }", "team-transfer"
+    else:
+        marker, changed, function = "margin + step }", "margin + step + 1 }", "team-boundary"
     if source.count(marker) != 1:
         raise RuntimeError("missing boundary shift")
-    path.write_text(source.replace(marker, "margin + step + 1 }"))
+    path.write_text(source.replace(marker, changed))
     try:
         result = subprocess.run([bazel, "build", *flags, f"//{driver}:stripes"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if result.returncode == 0 or "error: `team-boundary` has goals" not in result.stdout:
+        if result.returncode == 0 or f"error: `{function}` has goals" not in result.stdout:
             raise RuntimeError(result.stdout)
     finally:
         path.write_text(source)
@@ -313,6 +316,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--shift", action="store_true",
+                      help="move the first two cuts when a flat stripe precedes two busy stripes")
     mode.add_argument("--probe", choices=("early", "word", "narrow"),
                       help="vary planned match validation in the stable eight-worker build")
     mode.add_argument("--suffix", choices=("ordered", "dual", "pair", "guards"),
@@ -345,6 +350,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.shift:
+            args.probe = "narrow"
         if args.probe:
             args.layout = "stable"
         handoff = args.handoff or bool(args.cost or args.suffix or args.layout)
@@ -448,6 +455,9 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{patch}.patch"], check=True)
             binary = "stripes-" + (args.probe or args.layout)
+        if args.shift:
+            subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/shift.patch"], check=True)
+            binary = "stripes-shift"
         if args.suffix:
             # Ordered moves the two independent match lookups ahead. Dual
             # expands the recurrence, then pair evaluates it with SIMD.
@@ -483,7 +493,7 @@ def main():
             if workspace:
                 check_tokens(folder, bazel, flags)
             if scheduling:
-                check_boundary(driver, bazel, flags)
+                check_boundary(driver, bazel, flags, args.shift)
             if not args.single_idat:
                 check_destination(driver, bazel, flags)
             if history:
