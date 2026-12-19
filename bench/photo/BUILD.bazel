@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "photo",
+    deps = [
+        "@rattle//examples/zlib/blocks",
+        "@rattle//examples/zlib/common",
+        "@rattle//examples/zlib/lemmas",
+        "@rattle//library/std",
+    ],
+)

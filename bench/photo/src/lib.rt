@@ -1,0 +1,32 @@
+//! Experimental DEFLATE policies for Paeth residuals.
+#![total]
+
+use blocks::{Blocks, store};
+
+ghost { from Rattle.common.specs.Claims use Deflated, Deflates, deflate_bound };
+
+/// Control with no match search. Keep the regular adaptive block writer.
+fn literals(data: &[u8], out: &mut [u8]) -> usize
+    ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
+{
+    let mut blocks = Blocks::new(data, out, 32768, 1024, false, false);
+    let mut at = 0;
+    'ranges: while at < data.len() {
+        let count = (data.len() - at).min(1024);
+        blocks.reserve(at, count);
+        blocks.literals(at, at + count);
+        at += count;
+    }
+    blocks.finish()
+}
+
+pub fn deflate(data: &[u8], out: &mut [u8]) -> usize
+    requires { deflate_bound (length data.now) ≤ length out.old }
+    ensures { Deflated data.now out.new result }
+{
+    let size = literals(data, out);
+    if size <= data.len() + 5 * (data.len() / 65535 + 1) {
+        return size;
+    }
+    store(data, out)
+}
