@@ -249,6 +249,15 @@ but raised CPU time by 1.7%. Computing two suffix minima together
 increased CPU time in all three sweeps. The fastest pooled result
 was **2.41×** over warmed v0.1.0 under these conditions.
 
+The [planner storage study](bench/results/layout.md) fit eight
+workers under 8 MiB by packing suffix costs, sharing scratch space
+and alternating hash widths. Across 48 Kodak rounds this reached
+**11.18×** over warmed v0.1.0 and **6.50×** over the current serial
+encoder. Individual sweeps ranged from 6.04× to 11.93×. Peak RSS
+reached 8,132 KiB on extended inputs. All 24 Kodak files stayed
+within 1% growth, as did 50 of 52 files overall. Seven workers with
+packed costs retained the prior output and peaked at 7,780 KiB.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

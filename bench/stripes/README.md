@@ -667,3 +667,63 @@ taskset -c 0-15 python3 bench/stripes/workspace_study.py --suffix --timed \
 taskset -c 0-15 python3 bench/stripes/cost_study.py --suffix \
     --photos /path/to/kodak --rounds 12 > .work/suffix-hw.csv
 ```
+
+## Planner storage and hash widths
+
+The [layout study](../results/layout.md) starts with the handoff driver.
+It tests two changes independently and together.
+
+* [Shared](layout/shared.patch) uses one 4,096-element u16 array for
+  two phases. The measuring pass consumes every near offset before the
+  chooser overwrites that array with distances and long-match flags.
+  This saves 8 KiB of declared storage per worker.
+* [Fused](layout/fused.patch) removes a 4,608-element u64 cost table,
+  saving 36 KiB per worker. The high 32 bits of a settled step carry
+  its suffix cost. The low bits select the token. Cost lookups mask
+  away those bits before arithmetic, including when a long match
+  spans several 258-byte steps. The two cells before the step array
+  and the 512 cells beyond the part remain available for lookahead.
+* Packed combines both changes. Smallindex also uses a 15-bit hash
+  instead of 16 bits for inputs above 2,048 bytes. This saves another
+  64 KiB per such worker. Both use the same 20 Ki-token queue.
+* [Alternating](layout/alternating.patch) uses the smaller index only
+  on odd-numbered lanes, counting from zero. The reference and the
+  persistent driver both set workspace bit 4 from lane parity. The
+  low four bits still control buffer reuse. Hash collisions can change
+  match choices, so comparisons of PNG bytes hold the hash policy
+  and the number of stripes fixed.
+
+The patches adapt the pinned [Rattle](LICENSE.rattle) and
+[BSD-licensed planner](cost/LICENSE.zstd) sources in a temporary
+directory. The negative test weakens the fused cost bound to allow
+a slice one word too short for length 255. Rattle must reject it.
+The tests exercise scalar tails, wide plans, long matches, short
+output retries and persistent index selection.
+
+Build the usual serial controls, `--handoff`, `--cost quads` and
+`--suffix guards` first. The counters require Linux perf and support
+for the requested user-space events on the host.
+
+```sh
+for variant in shared fused smallindex alternating; do
+    python3 bench/stripes/build.py --layout "$variant"
+done
+python3 bench/stripes/build.py --layout packed --check-proof
+python3 bench/stripes/test_layout.py
+python3 bench/stripes/test_index.py
+for mode in layout index alternating; do
+    for id in a b c; do
+        taskset -c 0-15 python3 bench/stripes/measure_team.py "--$mode" \
+            --photos /path/to/kodak --rounds 16 --output ".work/$mode-$id.csv"
+    done
+done
+taskset -c 0-15 python3 bench/stripes/workspace_study.py --layout --timed \
+    --photos /path/to/kodak --extra /path/to/medium \
+    --unseen /path/to/reserved-jpegs --rounds 6 > .work/layout-transitions.csv
+taskset -c 0-15 python3 bench/stripes/index_study.py --photos /path/to/kodak \
+    --extra /path/to/medium --unseen /path/to/reserved-jpegs > .work/layout-all-sizes.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --layout \
+    --photos /path/to/kodak --rounds 12 > .work/layout-hw.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --layout --cache \
+    --photos /path/to/kodak --rounds 12 > .work/layout-cache.csv
+```
