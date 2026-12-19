@@ -8,7 +8,7 @@ import random
 import tempfile
 import unittest
 
-from handoff_study import report
+from handoff_study import report, slowest
 from measure_team import HANDOFF, PHOTOS, PLACED, PLACEMENT, placement
 from series import invoke
 from team_report import summarize
@@ -38,6 +38,10 @@ class Reports(unittest.TestCase):
                 rows[-1]["output_sha256"] = "different"
                 with self.assertRaisesRegex(ValueError, "changed output"):
                     summarize(rows)
+
+    def test_slowest_by_median_ignores_outlier_and_ties(self):
+        self.assertEqual(slowest([(1, 3), (2, 3), (99, 3)]), 1)
+        self.assertIsNone(slowest([(1, 2), (2, 1)]))
 
     def test_trace_completeness_and_units(self):
         work = {f"work{i}": 1000 for i in range(7)}

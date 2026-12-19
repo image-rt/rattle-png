@@ -37,8 +37,16 @@ def trace(folder, photos, rounds, writer):
                         writer.writerow([trial + 1, name, driver, sources[name], digest, ns, *detail])
 
 
+def slowest(rows):
+    """Return the unique slowest lane by median work, or None for a tie."""
+    typical = list(map(median, zip(*rows)))
+    peak = max(typical)
+    return typical.index(peak) if typical.count(peak) == 1 else None
+
+
 def report(rows):
     trials, samples, identity = set(), set(), {}
+    lanes = defaultdict(dict)
     measurements = defaultdict(lambda: defaultdict(list))
     for row in rows:
         trial, name, driver = int(row["round"]), row["image"], row["driver"]
@@ -56,15 +64,27 @@ def report(rows):
         if (not 0 <= setup <= collected <= ns or ns == 0 or min(work + lag) < 0
                 or max(work) > collected - setup or max(lag) > ns):
             raise ValueError("invalid timing")
+        lanes[driver, name][trial] = work
         measurements[driver][name].append((setup, mean(work), max(work), mean(lag), min(lag),
                                             ns - collected, ns))
     if (not trials or trials != set(range(1, len(trials)+1))
             or len(samples) != len(trials) * len(PLACED) * len(PHOTOS)):
         raise ValueError("incomplete trace")
-    print("microseconds: driver setup mean-work max-work mean-lag last-lag assembly total")
+    print("driver setup_us mean_work_us max_work_us mean_lag_us last_lag_us assembly_us total_us")
     for driver, _ in PLACED:
         medians = [tuple(map(median, zip(*values))) for values in measurements[driver].values()]
         print(driver, *(f"{mean(column)/1000:.1f}" for column in zip(*medians)))
+
+    if len(trials) % 2 == 0:
+        half = len(trials) // 2
+        print("driver same_slowest_across_halves")
+        for driver, _ in PLACED:
+            matches = 0
+            for name in PHOTOS:
+                ordered = [lanes[driver, name][i] for i in sorted(trials)]
+                first = slowest(ordered[:half])
+                matches += first is not None and first == slowest(ordered[half:])
+            print(driver, matches)
 
 
 def main():
