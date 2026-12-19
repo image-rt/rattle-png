@@ -5,6 +5,31 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::time::Instant;
 
+// Match the codec's row loop, including scratch and output copies.
+fn filter(w: u32, c: u8, input: &[u8]) -> Vec<u8> {
+    assert!(c > 0);
+    let row = w as usize * c as usize;
+    assert!(row > 0 && input.len() % row == 0);
+    let mut out = Vec::with_capacity(input.len() + input.len() / row);
+    let mut prev = Vec::zeroed(row);
+    let mut scratch = Vec::zeroed(row);
+    for line in input.chunks(row) {
+        assert!(line.len() == row);
+        png::filter_row(4, c as usize, &prev, line, &mut scratch);
+        out.push(4);
+        out.extend_from_slice(&scratch);
+        prev.copy_from_slice(line);
+    }
+    out
+}
+
+fn compress(input: &[u8], level: u8) -> Vec<u8> {
+    let mut out = Vec::zeroed(zip::compress_bound(input.len()));
+    let used = zip::compress(input, level, &mut out);
+    out.truncate(used);
+    out
+}
+
 #[unconfined]
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -23,6 +48,8 @@ fn main() {
     io::stdin().read_exact(&mut gate).unwrap();
     let start = Instant::now();
     let out = match op.as_str() {
+        "filter" => filter(w, c, &input),
+        "compress" => compress(&input, level),
         "crc32" => png::crc32(0, &input).to_be_bytes().to_vec(),
         "encode" => pngcodec::encode(w, h, c, &input, 4, level).unwrap(),
         "decode" => {
