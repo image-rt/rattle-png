@@ -1,13 +1,14 @@
-"""Exercise all worker storage combinations after --guarded and --workspace builds."""
+"""Exercise all worker storage combinations after --guarded, --workspace and --reserved builds."""
 from contextlib import redirect_stdout
 from io import StringIO
+from itertools import product
 import math
 from pathlib import Path
 import random
 import tempfile
 import unittest
 
-from measure_team import WORKSPACE
+from measure_team import RESERVED, WORKSPACE
 from series import cpu_delta, invoke, run
 from team_report import summarize
 from test_lanes import retry_frame
@@ -35,6 +36,14 @@ class Accounting(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing CPU"):
                 summarize(rows)
 
+    def test_reserved_matches_guarded(self):
+        rows = [dict(r, cpu_ns=10) for r in fixtures(RESERVED)]
+        with redirect_stdout(StringIO()):
+            summarize(rows)
+            rows[-1]["bytes"] += 1
+            with self.assertRaisesRegex(ValueError, "changed output"):
+                summarize(rows)
+
     def test_trailer_required_and_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "batch"
@@ -55,8 +64,9 @@ class Workspace(unittest.TestCase):
             # both that path and the next frame with very different input.
             path.write_bytes(raw + bytes(len(raw)) + raw)
             expected = invoke("stripes-guarded", dims, 2, path, 3, 0, inplace=True)
-            reused = invoke("stripes-workspace", dims, 2, path, 3, 15, inplace=True)
-            self.assertEqual([r[0] for r in reused], [r[0] for r in expected])
+            for driver in ("stripes-workspace", "stripes-reserved"):
+                reused = invoke(driver, dims, 2, path, 3, 15, inplace=True)
+                self.assertEqual([r[0] for r in reused], [r[0] for r in expected])
 
     def test_restarting_all_buffers(self):
         rng = random.Random(837)
@@ -77,9 +87,9 @@ class Workspace(unittest.TestCase):
                     self.assertEqual(run.invoke("image-png", "decode", dims, 6, image)[0], raw)
                     expected.append(png)
                 batch.write_bytes(b"".join(frames + frames[:1]))
-                for mask in range(16):
-                    with self.subTest(dims=dims, workers=workers, mask=mask):
-                        calls = invoke("stripes-workspace", dims, workers, batch, len(frames) + 1,
+                for driver, mask in product(("stripes-workspace", "stripes-reserved"), range(16)):
+                    with self.subTest(driver=driver, dims=dims, workers=workers, mask=mask):
+                        calls = invoke(driver, dims, workers, batch, len(frames) + 1,
                                        mask, inplace=True, cpu=True)
                         self.assertEqual([r[0] for r in calls], expected)
                         self.assertTrue(all(r[4] > 0 for r in calls))

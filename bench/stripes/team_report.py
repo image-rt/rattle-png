@@ -7,7 +7,7 @@ import sys
 
 from measure_team import (
     AFFINITY, BALANCED, BUDGET, GUARDED, HISTORY, INPLACE, KEYS, LANES, MAJORITY, MEMORY,
-    PHOTOS, STANDARD, WORKSPACE, binary,
+    PHOTOS, RESERVED, STANDARD, WORKSPACE, binary,
 )
 
 
@@ -25,7 +25,7 @@ def summarize(rows):
                 studies = {"memory": MEMORY, "balanced": BALANCED, "keys": KEYS,
                            "budget": BUDGET, "inplace": INPLACE, "history": HISTORY,
                            "majority": MAJORITY, "lanes": LANES, "guarded": GUARDED,
-                           "workspace": WORKSPACE}
+                           "workspace": WORKSPACE, "reserved": RESERVED}
                 variants = studies.get(mode, STANDARD)
         name, i, pos = r["image"], int(r["round"]), int(r["position"])
         dims = tuple(int(r[k]) for k in ("width", "height", "channels"))
@@ -33,13 +33,13 @@ def summarize(rows):
             raise ValueError("unexpected variant or image")
         if min(int(r[k]) for k in ("ns", "bytes", "peak_kib", "base_kib")) <= 0:
             raise ValueError("invalid measurement")
-        if mode == "workspace" and int(r.get("cpu_ns", 0)) <= 0:
+        if mode in ("workspace", "reserved") and int(r.get("cpu_ns", 0)) <= 0:
             raise ValueError("missing CPU time")
         source = dims, r["input_sha256"]
         if inputs.setdefault(name, source) != source:
             raise ValueError("changed input")
         identity = binary(driver).replace("stripes-guarded-", "stripes-")
-        if identity == "stripes-fixed" or identity.startswith("stripes-workspace"):
+        if identity == "stripes-fixed" or identity.startswith(("stripes-workspace", "stripes-reserved")):
             identity = "stripes-majority4"
         key = name, identity if identity.startswith("stripes-") else "serial", n
         output = int(r["bytes"]), r["output_sha256"]
@@ -80,7 +80,7 @@ def summarize(rows):
                         r = batch[j]
                         if mode == "cold":
                             peaks.append(int(r["peak_kib"]))
-                        if mode == "workspace":
+                        if mode in ("workspace", "reserved"):
                             cpu[r["image"]].append(int(r["cpu_ns"]))
                             rss.append(int(r["base_kib"]))
                         times[r["image"]].append(int(r["ns"]))

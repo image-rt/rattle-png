@@ -1,0 +1,19 @@
+--- a/driver/src/main.rt
++++ b/driver/src/main.rt
+@@ -232,9 +232,14 @@
+     let size = data.len() - history;
+     assert!(size <= 268435456);
+     let skip = 5 + history;
+-    let mut stream = Vec::zeroed(skip + (if noisy(&data[history..]) { size + size / 64 + 4096 } else { size - size / 8 }));
++    // Use one allocation size for both classes of input. Touch only
++    // the short destination unless the sample or a retry needs more.
++    let limit = skip + size + size / 64 + 4096;
++    let initial = if noisy(&data[history..]) { limit } else { skip + size - size / 8 };
++    let mut stream = Vec::with_capacity(limit);
++    stream.extend_zeroed(initial);
+     let mut used = deflate::seeded(data, history, last, &mut stream, work);
+     if used > stream.len() {
+-        stream = Vec::zeroed(skip + size + size / 64 + 4096);
++        stream.extend_zeroed(limit - initial);
+         used = deflate::seeded(data, history, last, &mut stream, work);
+     }

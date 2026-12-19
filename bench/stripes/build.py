@@ -231,6 +231,8 @@ def main():
                       help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--residual20", action="store_true",
                       help="sample Paeth residuals with a 20 Ki-token queue")
+    mode.add_argument("--reserved", action="store_true",
+                      help="reserve the retry capacity in the workspace driver")
     mode.add_argument("--workspace", action="store_true",
                       help="reuse selected DEFLATE buffers on each fixed worker")
     mode.add_argument("--guarded", action="store_true",
@@ -251,7 +253,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        guarded = args.guarded or args.workspace
+        workspace = args.workspace or args.reserved
+        guarded = args.guarded or workspace
         scheduling = args.lanes or guarded
         majority = args.majority or scheduling
         history = args.history or majority
@@ -308,7 +311,7 @@ def main():
         template = (HERE / "BUILD.template").read_text()
         if wide:
             profiles = ("compact", "balanced", "short", "residual", "residual20",
-                        "history", "majority", "lanes", "guarded", "workspace")
+                        "history", "majority", "lanes", "guarded", "workspace", "reserved")
             profile = next((name for name in profiles if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
@@ -317,8 +320,11 @@ def main():
                 raise ValueError("expected both kernel choices")
             path.write_text(source.replace("Kernels::None", "Kernels::Avx512"))
             template = template.replace("    o3 = True,", f'    o3 = True,\n    processor = "{PROCESSOR}",')
-        if args.workspace:
+        if workspace:
             workspace_profile(folder)
+        if args.reserved:
+            subprocess.run(["git", "apply", "--directory", folder,
+                            HERE / "workspace/reserve.patch"], check=True)
         (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
         drivers = {binary: driver}
         if args.adaptive:
@@ -334,7 +340,7 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
-            if args.workspace:
+            if workspace:
                 check_tokens(folder, bazel, flags)
             if scheduling:
                 check_boundary(driver, bazel, flags)
