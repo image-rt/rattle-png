@@ -560,3 +560,51 @@ The six negative proof checks from `--lean` still apply. Tests cover
 single-frame termination, alternating slots, retries, thread counts
 above the image height and repeated runs across both protocols. The
 slot protocol itself has no formal deadlock or progress proof.
+
+## DEFLATE loop costs
+
+The [cost study](../results/cost.md) changes one loop at a time in the
+handoff driver. Build the serial controls and `--handoff` as above.
+All three experiments use the same seven workers, alternating slots,
+level 6 parameters and fixed stripe boundaries. The literal patches
+adapt the pinned planner under the [BSD license](cost/LICENSE.zstd).
+The suffix-cost changes use the [Rattle license](LICENSE.rattle).
+
+* [Literal](cost/literal.patch) branches on a length of one in
+  `hurry`, skipping match validation and the dual token calculation.
+* [Batch](cost/batch.patch) checks four adjacent planned lengths
+  together in `hurry` and `follow`. Lengths zero and one take the literal
+  path. Individual literal writes preserve the token histogram. The
+  four bytes must fit before the stop position. In `hurry` there are
+  at least 512 extra bytes of input and plan for speculative reads.
+  In `follow` the bound check also guards the plan reads.
+* [Quads](cost/quads.patch) tests four candidates during the reverse
+  cost pass. With no proposed length and no covering match, it adds
+  the four literal prices in reverse order, saving every suffix cost.
+
+The batch negative test reduces the remaining length check from four
+to three in `follow`. The build must reject the resulting proof goals.
+The contracts cover DEFLATE validity and bounds. Equality to the
+previous compressed bytes is checked separately on test inputs.
+
+```sh
+python3 bench/stripes/build.py --cost literal
+python3 bench/stripes/build.py --cost batch --check-proof
+python3 bench/stripes/build.py --cost quads
+python3 bench/stripes/test_cost.py
+for id in a b c d; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --cost \
+        --photos /path/to/kodak --rounds 24 --output ".work/cost-$id.csv"
+done
+taskset -c 0-15 python3 bench/stripes/workspace_study.py --cost --timed \
+    --photos /path/to/kodak --extra /path/to/medium \
+    --unseen /path/to/reserved-jpegs --rounds 8 > .work/cost-transitions.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py \
+    --photos /path/to/kodak --rounds 8 > .work/cost-hw.csv
+```
+
+Only the last command requires Linux `perf` and access to grouped
+user-space hardware counters. It runs 108 frames per process and
+sends PNG output to the null device. The paired and transition runs
+above capture complete PNGs. Reporting from archived CSVs requires
+neither the hardware nor access to the original photos.

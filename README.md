@@ -234,6 +234,14 @@ v0.1.0 as host load varied. Mixed inputs peaked at **8,120 KiB**.
 All 52 PNGs matched. Pinning workers helped in the busier runs
 and hurt in the first two, so it remains an experimental option.
 
+The [DEFLATE loop study](bench/results/cost.md) tested three ways
+to handle runs of literals. Skipping match costs for four positions
+at a time reduced mean Kodak latency by **4.3%** versus handoff.
+Across 96 rounds it reached **10.06×** over warmed v0.1.0 and
+**5.82×** over the current serial encoder. Two of four sweeps
+cleared 10×. CPU time and P95 rose slightly. All 52 PNGs matched
+the previous experiment and peak RSS stayed below 8 MiB.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
