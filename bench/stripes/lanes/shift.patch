@@ -146,7 +146,7 @@
 +    let padded = (end - start) / row + overlap;
 +    let extra = if lane == 0 { team.margin } else { 0 };
 +    let nominal = ((end - start) / row + extra) * (row + 1);
-+    let capacity = padded + allowance(lane, team.margin);
++    let capacity = padded + extra;
 +    let length = row + capacity * (row + 1);
      {
          let mut frame = team.frames[lane].lock();
@@ -166,7 +166,7 @@
      let trace = team.policy >= 10;
      for turn in 0..count {
          // Hold the result slot before dispatch. The caller can take it
-@@ -168,8 +172,8 @@
+@@ -168,25 +172,26 @@
          let part = {
              let mut frame = team.frames[lane].lock();
              let (a, b) = (frame.left, frame.right);
@@ -177,7 +177,14 @@
              assert!(rows >= a);
              let rows = rows - a;
              assert!(rows <= 268435456);
-@@ -179,14 +183,11 @@
+-            let lo = row * a;
++            // The second frame has already moved b rows toward the front.
++            let lo = if lane == 1 {
++                assert!(a >= b);
++                row * (a - b)
++            } else { row * a };
+             let hi = (lo + row + row * rows).checked_add(rows).unwrap();
+             assert!(hi <= frame.pixels.len());
              let data = &mut frame.pixels[lo..hi];
              filter_backwards(data, rows, row, c as usize);
              assert!(data.len() >= row + offset);
@@ -193,7 +200,7 @@
          if file.is_some() {
              let mut pieces = Vec::new();
              let mut times = Vec::new();
-@@ -224,58 +225,68 @@
+@@ -224,58 +229,75 @@
      }
  }
 
@@ -261,12 +268,20 @@
 +        let cut = allowance(i - 1, shift);
          left.right = cut;
          right.left = cut;
-         let (a, b) = (left.end, right.begin);
+-        let (a, b) = (left.end, right.begin);
++        let (mut a, b) = (left.end, right.begin);
          assert!(a <= left.pixels.len() && b <= right.pixels.len());
 -        if cut > margin {
 -            let bytes = row * (cut - margin);
 +        if cut > 0 {
 +            let bytes = row * cut;
++            // The second worker has given up twice this many rows.
++            // Slide its remaining input to make room for the third's rows.
++            if i == 2 {
++                assert!(bytes <= a);
++                left.pixels.copy_within(bytes..a, 0);
++                a -= bytes;
++            }
              assert!(bytes <= left.pixels.len() - a && bytes <= right.pixels.len() - b);
              left.pixels[a..a + bytes].copy_from_slice(&right.pixels[b..b + bytes]);
          }
