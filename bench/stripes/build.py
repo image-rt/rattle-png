@@ -105,7 +105,16 @@ def check_final_flag(folder, bazel):
 
 def check_loop_bound(folder, bazel, flags, mode):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode in ("smooth", "rebate"):
+    if mode in ("lead-fast", "lead-tail"):
+        path = folder / "deflate/src/planned.rt"
+        if mode == "lead-fast":
+            marker, replacement = "if stop - at < 2 { break; }", "if stop - at < 1 { break; }"
+            function = "planned-hurry"
+        else:
+            marker, replacement = "if stop - at >= 2 {", "if stop - at >= 1 {"
+            function = "planned-follow"
+        message = f"Rejected {mode} taking two steps with one byte left"
+    elif mode in ("smooth", "rebate"):
         path = folder / "deflate/src/lib.rt"
         if mode == "rebate":
             marker, replacement = "7 * samples + 1", "11 * samples + 1"
@@ -342,6 +351,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--emission", choices=("lead-fast", "lead-tail", "lead-both"),
+                      help="try a leading literal in one or both token loops")
     mode.add_argument("--shortening", choices=("smooth", "whole", "whole4", "shift4", "quarter", "rebate"),
                       help="vary when the reverse planner tries a match one byte shorter")
     mode.add_argument("--dispatch", action="store_true",
@@ -380,7 +391,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        if args.dispatch or args.shortening:
+        if args.dispatch or args.shortening or args.emission:
             args.shift = True
         if args.shift:
             args.probe = "narrow"
@@ -493,6 +504,12 @@ def main():
         if args.dispatch:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/dispatch.patch"], check=True)
             binary = "stripes-dispatch"
+        emission = ("lead-fast", "lead-tail") if args.emission == "lead-both" else (args.emission,)
+        if args.emission:
+            for change in emission:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "cost" / f"{change}.patch"], check=True)
+            binary = "stripes-" + args.emission
         if args.shortening:
             changes = {
                 "shift4": ("whole4",),  # Only combine the four cover checks.
@@ -528,6 +545,9 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.emission:
+                for change in emission:
+                    check_loop_bound(folder, bazel, flags, change)
             if args.shortening in ("smooth", "rebate"):
                 check_loop_bound(folder, bazel, flags, args.shortening)
             if args.probe == "narrow":

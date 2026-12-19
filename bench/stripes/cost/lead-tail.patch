@@ -1,0 +1,16 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -342,4 +342,11 @@
+ {
+     'steps: while at < stop {
++        // Lengths below three always emit one literal here. Keep
++        // room for the ordinary step even if that literal is taken.
++        if stop - at >= 2 {
++            let one = (steps[at - from] & 0x1ff < 3) as u32;
++            blocks.literal_if(data[at], one);
++            at += one as usize;
++        }
+         let step = steps[at - from];
+         let (len, distance) = ((step & 0x1ff) as usize, (step >> 16 & 0x7fff) as usize + 1);

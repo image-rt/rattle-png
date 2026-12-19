@@ -1,0 +1,27 @@
+# Portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -283,6 +283,6 @@
+ }
+
+-/// Takes planned steps with no branch on their kind, away from the input's ends. It ends at `stop` or beyond, or
+-/// before a step that is in doubt: one that the input doesn't bear out, or whose length is 0 or 2 (`0x1fd` tests that).
++/// Try a literal before each ordinary step. Stop early for a short reservation,
++/// an unconfirmed match or a length of zero or two (tested by 0x1fd).
+ #[inline(never)]
+ fn hurry(
+@@ -304,4 +304,13 @@
+     }
+     'steps: while at < stop {
++        // Leave the last byte of a reservation for follow. Read the
++        // adjacent step before deciding whether to consume a literal.
++        if stop - at < 2 { break; }
++        let second = steps[at + 1 - from];
++        let one = (step & 0x1ff == 1) as u32;
++        blocks.literal_if(data[at], one);
++        at += one as usize;
++        step = if one == 1 { second } else { step };
++        if step & 0x1fd == 0 { break; }
+         let (len, distance) = ((step & 0x1ff) as usize, (step >> 16 & 0x7fff) as usize + 1);
+         // The next step is loaded first, since all else waits for it.
