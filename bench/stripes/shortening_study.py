@@ -1,4 +1,4 @@
-"""Check Smooth decisions against independently encoded Shift and Whole IDATs."""
+"""Check stripe decisions against independently encoded IDATs."""
 import argparse
 from collections import defaultdict
 from contextlib import redirect_stdout
@@ -16,7 +16,9 @@ from shift_study import repeated
 from team_report import pool, read, summarize
 
 SETS = ("original", "flipped", "repeated")
+# The first three paths are the baseline, unconditional alternative and selector.
 DRIVERS = ("shift", "whole", "smooth")
+RECOVERY_PATHS = ("shift", "quarter", "rebate", "whole4", "shift4")
 
 
 def use_whole(rows):
@@ -24,15 +26,34 @@ def use_whole(rows):
     return bool(sample) and sum(min(b, 256-b, 16) for b in sample) < 4 * len(sample)
 
 
-def check(folder, dims, raw):
+def use_quarter(rows):
+    sample = rows[1::64]
+    return (bool(sample) and 2 * sample.count(0) < len(sample)
+            and 2 * sum(min(b, 256-b, 16) for b in sample) < 7 * len(sample))
+
+
+def mirror(dims, raw):
+    w, h, channels = dims
+    pitch = w * channels
+    out = bytearray(len(raw))
+    for at in range(0, h * pitch, pitch):
+        for c in range(channels):
+            out[at+c:at+pitch:channels] = raw[at+c:at+pitch:channels][::-1]
+    return bytes(out)
+
+
+def check(folder, dims, raw, recovery=False):
+    drivers = RECOVERY_PATHS if recovery else DRIVERS
     source, png = folder / "raw", folder / "check.png"
     source.write_bytes(raw)
     original = run.invoke("original", "encode", dims, 6, source)[0]
-    encoded = [run.invoke("stripes-" + d, "encode", dims, 8, source, 2)[0] for d in DRIVERS]
+    encoded = [run.invoke("stripes-" + d, "encode", dims, 8, source, 2)[0] for d in drivers]
+    if recovery and encoded[0] != encoded[drivers.index("shift4")]:
+        raise ValueError("Shift4 changed the bitstream")
     choices = []
-    for shift, whole, smooth in zip(*(parts(image, dims) for image in encoded), strict=True):
-        take = use_whole(shift[1])
-        if shift[1] != whole[1] or smooth != (whole if take else shift):
+    for shift, alternative, selected in zip(*(parts(image, dims) for image in encoded[:3]), strict=True):
+        take = use_quarter(shift[1]) if recovery else use_whole(shift[1])
+        if shift[1] != alternative[1] or selected != (alternative if take else shift):
             raise ValueError("unexpected residual rows or stripe IDAT")
         choices.append("W" if take else "S")
     if len(choices) != 8:
@@ -44,27 +65,31 @@ def check(folder, dims, raw):
     return [len(original), *map(len, encoded), *map(run.digest, encoded), "".join(choices)]
 
 
-def report(rows):
+def report(rows, recovery=False):
+    drivers = RECOVERY_PATHS if recovery else DRIVERS
+    sets = SETS + ("mirrored",) if recovery else SETS
     groups = defaultdict(dict)
     for row in rows:
         group = row["set"]
         key = row["group"], row["image"]
         choices = row["choices"]
-        if group not in SETS or key in groups[group] or len(choices) != 8 or set(choices) - set("SW"):
+        if group not in sets or key in groups[group] or len(choices) != 8 or set(choices) - set("SW"):
             raise ValueError("invalid or duplicate decision")
-        if min(int(row[d]) for d in ("original", *DRIVERS)) <= 0:
+        if min(int(row[d]) for d in ("original", *drivers)) <= 0:
             raise ValueError("invalid size")
-        for flag, name in (("W", "whole"), ("S", "shift")):
-            if choices == flag * 8 and any(row[name+s] != row["smooth"+s] for s in ("", "_sha256")):
+        if recovery and any(row["shift4"+s] != row["shift"+s] for s in ("", "_sha256")):
+            raise ValueError("Shift4 changed the bitstream")
+        for flag, name in (("W", drivers[1]), ("S", "shift")):
+            if choices == flag * 8 and any(row[name+s] != row[drivers[2]+s] for s in ("", "_sha256")):
                 raise ValueError("inconsistent uniform choice")
         groups[group][key] = row
-    if not groups or any(groups[k].keys() != groups["original"].keys() for k in SETS):
+    if not groups or any(groups[k].keys() != groups["original"].keys() for k in sets):
         raise ValueError("missing comparison")
     print("set driver images within_1% total_growth worst_growth exceptions")
-    for group in SETS:
+    for group in sets:
         items = groups[group].values()
-        print(group, "whole choices", sum(row["choices"].count("W") for row in items), "of", 8*len(items))
-        for d in DRIVERS:
+        print(group, drivers[1]+" choices", sum(row["choices"].count("W") for row in items), "of", 8*len(items))
+        for d in drivers:
             original = sum(int(row["original"]) for row in items)
             bad = [r["image"] for r in items if 100 * int(r[d]) > 101 * int(r["original"])]
             worst = max(int(r[d])/int(r["original"]) - 1 for r in items)
@@ -72,28 +97,29 @@ def report(rows):
                   f"{sum(int(r[d]) for r in items)/original-1:+.3%}", f"{worst:+.3%}", *bad)
 
 
-def by_choices(decisions, timings):
+def by_choices(decisions, timings, recovery=False):
     """Compare each photo with itself, grouping by the number of simplified stripes."""
+    mode, trial = ("recovery", "rebate") if recovery else ("shortening", "smooth")
     rows = list(timings)
     with redirect_stdout(StringIO()):
         summarize(rows)
     control = {r["image"]: r for r in decisions if r["set"] == "original" and r["group"] == "photos"}
     costs = defaultdict(list)
     for r in rows:
-        if r["mode"] != "shortening":
-            raise ValueError("expected shortening timings")
-        if r["driver"] not in ("inplace-pool4", "inplace-smooth") or not int(r["position"]):
+        if r["mode"] != mode:
+            raise ValueError(f"expected {mode} timings")
+        if r["driver"] not in ("inplace-pool4", "inplace-" + trial) or not int(r["position"]):
             continue
-        d = "shift" if r["driver"] == "inplace-pool4" else "smooth"
+        d = "shift" if r["driver"] == "inplace-pool4" else trial
         name = r["image"]
         decision = control.get(name)
         if (not decision or r["input_sha256"] != decision["input_sha256"]
                 or decision[d+"_sha256"] != r["output_sha256"] or int(decision[d]) != int(r["bytes"])):
             raise ValueError("different choices or timing inputs")
         costs[name, d].append(int(r["cpu_ns"]))
-    print("whole_stripes photos lower_cpu median_cpu_change")
+    print(("quarter" if recovery else "whole") + "_stripes photos lower_cpu median_cpu_change")
     for lo, hi in ((0, 0), (1, 4), (5, 8)):
-        changes = [median(costs[name, "smooth"])/median(costs[name, "shift"])-1
+        changes = [median(costs[name, trial])/median(costs[name, "shift"])-1
                    for name, row in control.items() if lo <= row["choices"].count("W") <= hi]
         if changes:
             print(f"{lo}-{hi}", len(changes), sum(x < 0 for x in changes), f"{median(changes):+.2%}")
@@ -101,6 +127,7 @@ def by_choices(decisions, timings):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recovery", action="store_true")
     parser.add_argument("--report")
     parser.add_argument("--timings", nargs="+", help="group matched CPU observations by stripe decisions")
     for name in ("photos", "extra", "unseen"):
@@ -108,23 +135,27 @@ def main():
     args = parser.parse_args()
     if args.report:
         rows = list(read(args.report))
-        report(rows)
+        report(rows, args.recovery)
         if args.timings:
-            by_choices(rows, pool(read(path) for path in args.timings))
+            by_choices(rows, pool(read(path) for path in args.timings), args.recovery)
         return
     if args.timings:
         parser.error("--timings requires a decision report")
     if not all((args.photos, args.extra, args.unseen)):
         parser.error("supply all image directories")
+    drivers = RECOVERY_PATHS if args.recovery else DRIVERS
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["group", "image", "set", "input_sha256", "original", *DRIVERS,
-                     *(d+"_sha256" for d in DRIVERS), "choices"])
+    writer.writerow(["group", "image", "set", "input_sha256", "original", *drivers,
+                     *(d+"_sha256" for d in drivers), "choices"])
     with tempfile.TemporaryDirectory() as tmp:
         for group, name, dims, raw in images(args.photos, args.extra, args.unseen):
             pitch = dims[0]*dims[2]
             flipped = b"".join(raw[i:i+pitch] for i in range(len(raw)-pitch, -1, -pitch))
-            for label, frame in zip(SETS, (raw, flipped, repeated(dims, raw)), strict=True):
-                writer.writerow([group, name, label, run.digest(frame), *check(Path(tmp), dims, frame)])
+            frames = list(zip(SETS, (raw, flipped, repeated(dims, raw)), strict=True))
+            if args.recovery:
+                frames.append(("mirrored", mirror(dims, raw)))
+            for label, frame in frames:
+                writer.writerow([group, name, label, run.digest(frame), *check(Path(tmp), dims, frame, args.recovery)])
 
 
 if __name__ == "__main__":
