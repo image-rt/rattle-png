@@ -94,7 +94,11 @@ SHIFT_CODES = {f"stripes-shift{rows}": rows // 4 for rows in SHIFT_ROWS}
 SHIFTS = {"shifts": WARM[:2] + [("inplace-narrow", 8)] + [
     (f"inplace-shift{rows}", 8) for rows in SHIFT_ROWS
 ]}
-CPU_STUDIES = {"shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
+DISPATCH_CODES = {f"stripes-split{k}": 100*k + SHIFT_CODES["stripes-shift8"] for k in (2, 4, 7)}
+DISPATCH = {"dispatch": WARM[:2] + [("inplace-shift8", 8)] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in DISPATCH_CODES
+]}
+CPU_STUDIES = {"dispatch": DISPATCH, "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
                "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
                "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
                "layout": LAYOUT, "index": INDEX, "alternating": ALTERNATING}
@@ -130,6 +134,8 @@ def placement(driver, trial):
 
 
 def command(name):
+    if name in DISPATCH_CODES:
+        return "stripes-dispatch", (DISPATCH_CODES[name],)
     if name in SHIFT_CODES:
         return "stripes-shift", (SHIFT_CODES[name],)
     if name in LOOP_BINARIES or name in PROBE_BINARIES or name in ("stripes-smallindex", "stripes-alternating"):
@@ -232,6 +238,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--dispatch", action="store_const", const=DISPATCH, dest="variants",
+                       help="compare worker wakeup groups at the eight-row limit")
     study.add_argument("--shifts", action="store_const", const=SHIFTS, dest="variants",
                        help="shift two boundaries after a flat first stripe")
     study.add_argument("--probes", action="store_const", const=PROBES, dest="variants",

@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from history_study import images
-from measure_team import INDEX, PROBE_BINARIES, SHIFT_CODES, SHIFTS, TUNING, binary, command
+from measure_team import DISPATCH_CODES, INDEX, PROBE_BINARIES, SHIFT_CODES, SHIFTS, TUNING, binary, command
 from series import invoke, run
 from team_report import read
 from workspace_study import LONG, SYNTHETIC, batches
@@ -46,7 +46,7 @@ def measure(folder, grouped, writer, variants=VARIANTS):
         batch.write_bytes(b"".join(raw for _, raw in frames))
         hashes = [run.digest(raw) for _, raw in frames]
         for driver, n in variants:
-            exe, args = command(driver) if driver in SHIFT_CODES else (driver, (1,))
+            exe, args = command(driver) if driver in SHIFT_CODES or driver in DISPATCH_CODES else (driver, (1,))
             calls = invoke(exe, dims, n, batch, len(frames), *args, inplace=True)
             for i, ((name, raw), (png, _, _, peak)) in enumerate(zip(frames, calls, strict=True)):
                 digest = run.digest(png)
@@ -77,6 +77,8 @@ def report(rows, reference, variants=VARIANTS):
         output = r["output_sha256"], size
         full = driver in ("stripes-packed", "stripes-handoff")
         policy = "stable" if driver in PROBE_BINARIES else driver
+        if driver in DISPATCH_CODES:
+            policy = "stripes-shift8"
         key = r["shape"], source, n, "full" if full else policy
         if outputs.setdefault(key, output) != output:
             raise ValueError("changed PNG for the same index and stripe count")
@@ -104,6 +106,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dispatch", action="store_true", help="require identical PNGs across wakeup groups")
     mode.add_argument("--shifts", action="store_true", help="test partial transfers from stripes two and three")
     mode.add_argument("--probes", action="store_true", help="require identical PNGs for all match probes")
     mode.add_argument("--tuning", action="store_true", help="measure the stable stripe keys")
@@ -111,6 +114,8 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
+    if args.dispatch:
+        variants = [(d, 8) for d in ("stripes-shift8", *DISPATCH_CODES)]
     if args.shifts:
         variants = SHIFT_VARIANTS
     if args.report:
