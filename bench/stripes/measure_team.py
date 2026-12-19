@@ -106,7 +106,11 @@ SHORTEN_DRIVERS = ("stripes-pool4", "stripes-whole", "stripes-whole4", "stripes-
 SHORTENING = {"shortening": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in SHORTEN_DRIVERS
 ]}
-CPU_STUDIES = {"shortening": SHORTENING, "pools": POOLS, "dispatch": DISPATCH,
+RECOVERY_DRIVERS = ("stripes-pool4", "stripes-whole4", "stripes-shift4", "stripes-rebate")
+RECOVERY = {"recovery": WARM[:2] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in RECOVERY_DRIVERS
+]}
+CPU_STUDIES = {"recovery": RECOVERY, "shortening": SHORTENING, "pools": POOLS, "dispatch": DISPATCH,
                "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
                "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
                "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
@@ -134,7 +138,7 @@ def binary(driver):
 def placement(driver, trial):
     """Rotate child thread placements on the two L3 groups of this 395."""
     name = binary(driver)
-    if name in POOL_WIDTHS or name in SHORTEN_DRIVERS:
+    if name in POOL_WIDTHS or name in SHORTEN_DRIVERS or name in RECOVERY_DRIVERS:
         width = POOL_WIDTHS.get(name, 4)
         # Give each task a pair of cores, then merge adjacent pairs
         # within each L3 domain. All tasks retain the same mask per batch.
@@ -152,7 +156,7 @@ def placement(driver, trial):
 def command(name):
     if name in POOL_WIDTHS:
         name = "stripes-shift8"
-    if name in SHORTEN_DRIVERS:
+    if name in SHORTEN_DRIVERS or name in RECOVERY_DRIVERS:
         return name, (SHIFT_CODES["stripes-shift8"],)
     if name in DISPATCH_CODES:
         return "stripes-dispatch", (DISPATCH_CODES[name],)
@@ -258,6 +262,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--recovery", action="store_const", const=RECOVERY, dest="variants",
+                       help="compare four-position cover checks and selective match pricing")
     study.add_argument("--shortening", action="store_const", const=SHORTENING, dest="variants",
                        help="compare optional shortening with two tasks per four cores")
     study.add_argument("--pools", action="store_const", const=POOLS, dest="variants",
@@ -319,7 +325,7 @@ def main():
     allowed = os.sched_getaffinity(0)
     if args.waits and not mode_uses_cpu(args.variants):
         parser.error("--waits requires a study with CPU timing")
-    if args.variants in (POOLS, SHORTENING) and allowed != set(range(16)):
+    if args.variants in (POOLS, SHORTENING, RECOVERY) and allowed != set(range(16)):
         parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
     if args.variants is AFFINITY and not set(range(32)) <= allowed:
         parser.error("the affinity study requires CPUs 0 through 31")

@@ -14,7 +14,8 @@ import tempfile
 
 from measure_team import (
     COST, COST_BINARIES, DISPATCH, LAYOUT, LAYOUT_BINARIES, PHOTOS, POOLS, PROBES, PROBE_BINARIES,
-    SHIFTS, SHORTEN_DRIVERS, SHORTENING, SUFFIX, SUFFIX_BINARIES, command, order, run,
+    RECOVERY, RECOVERY_DRIVERS, SHIFTS, SHORTEN_DRIVERS, SHORTENING, SUFFIX, SUFFIX_BINARIES,
+    command, order, run,
 )
 from team_report import p95, pool, read, summarize
 
@@ -55,10 +56,11 @@ def measure(folder, photos, rounds, drivers=DRIVERS, events=EVENTS):
     group_spec = "{" + ",".join(k + ":u" for k in events) + "}"
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "driver", "frames", *events])
-    workers = 8 if drivers in (STABLE_DRIVERS, PROBE_BINARIES, SHORTEN_DRIVERS) else 7
+    shift = drivers in (SHORTEN_DRIVERS, RECOVERY_DRIVERS)
+    workers = 8 if shift or drivers in (STABLE_DRIVERS, PROBE_BINARIES) else 7
     for i in range(rounds):
         for driver in order(drivers, i):
-            exe, (mode,) = command(driver) if drivers == SHORTEN_DRIVERS else (driver, (1,))
+            exe, (mode,) = command(driver) if shift else (driver, (1,))
             cmd = ["perf", "stat", "-x", ",", "-o", stats, "-e", group_spec, "--", run.BUILD / exe,
                    "inplace", *map(str, DIMS), str(workers), str(math.prod(DIMS)), path, str(mode), str(FRAMES)]
             result = subprocess.run(cmd, input=b"12" * FRAMES, stdout=subprocess.DEVNULL,
@@ -131,6 +133,7 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--recovery", action="store_true", help="compare four-position cover checks")
     study.add_argument("--shortening", action="store_true", help="compare wide match alternatives")
     study.add_argument("--pools", action="store_true", help="compare rotations with CPU sets")
     study.add_argument("--dispatch", action="store_true", help="compare rotations with grouped dispatch")
@@ -145,6 +148,8 @@ def main():
     if args.rounds < 1:
         parser.error("need positive rounds")
     drivers = LAYOUT_DRIVERS if args.layout else SUFFIX_DRIVERS if args.suffix else DRIVERS
+    if args.recovery:
+        drivers = RECOVERY_DRIVERS
     if args.shortening:
         drivers = SHORTEN_DRIVERS
     if args.pools and not args.windows:
@@ -168,6 +173,8 @@ def main():
             matrix = SHIFTS if args.shifts else PROBES
         if args.dispatch:
             matrix = DISPATCH
+        if args.recovery:
+            matrix = RECOVERY
         if args.shortening:
             matrix = SHORTENING
         if args.pools:

@@ -10,7 +10,8 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    DISPATCH_CODES, INDEX, POOL_WIDTHS, PROBE_BINARIES, SHORTEN_DRIVERS, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
+    DISPATCH_CODES, INDEX, POOL_WIDTHS, PROBE_BINARIES, RECOVERY_DRIVERS, SHORTEN_DRIVERS,
+    SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
 )
 from series import invoke, run
 from team_report import read
@@ -49,7 +50,7 @@ def measure(folder, grouped, writer, variants=VARIANTS):
         batch.write_bytes(b"".join(raw for _, raw in frames))
         hashes = [run.digest(raw) for _, raw in frames]
         for driver, n in variants:
-            if driver in SHIFT_CODES or driver in SCHEDULES or driver in SHORTEN_DRIVERS:
+            if driver in SHIFT_CODES or driver in (*SCHEDULES, *SHORTEN_DRIVERS, *RECOVERY_DRIVERS):
                 exe, args = command(driver)
             else:
                 exe, args = driver, (1,)
@@ -86,7 +87,7 @@ def report(rows, reference, variants=VARIANTS):
         policy = "stable" if driver in PROBE_BINARIES else driver
         if driver == "stripes-whole4":
             policy = "stripes-whole"
-        if driver in SCHEDULES:
+        if driver in SCHEDULES or driver == "stripes-shift4":
             policy = "stripes-shift8"
         key = r["shape"], source, n, "full" if full else policy
         if outputs.setdefault(key, output) != output:
@@ -115,6 +116,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--recovery", action="store_true", help="check recovery drivers against Shift 8")
     mode.add_argument("--shortening", action="store_true", help="compare full and shortened wide matches")
     mode.add_argument("--pools", action="store_true", help="check Shift 8 under different CPU assignments")
     mode.add_argument("--dispatch", action="store_true", help="require identical PNGs across wakeup groups")
@@ -125,6 +127,8 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
+    if args.recovery:
+        variants = [(d, 8) for d in RECOVERY_DRIVERS]
     if args.shortening:
         variants = [(d, 8) for d in SHORTEN_DRIVERS]
     if args.pools:
