@@ -1,0 +1,26 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# planned.rt portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See ../cost/LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -295,5 +295,5 @@
+ ) -> usize
+     requires ready { specs.Ready blocks.old data.now at stop }
+-    requires inside { (from ≤ at) × (types.REACH ≤ at) × (at ≤ stop) × (stop + 512 ≤ length data.now) }
++    requires inside { (from ≤ at) × (at ≤ stop) × (stop + 512 ≤ length data.now) }
+     requires steps { stop + 512 ≤ from + length steps.now }
+     ensures { specs.Passed blocks.old blocks.new at result × specs.Ready blocks.new data.now result stop }
+@@ -307,5 +307,5 @@
+         // The next step is loaded first, since all else waits for it.
+         step = steps[at + len - from];
+-        if step & 0x1fd == 0 || !holds(data, at, distance, len) {
++        if step & 0x1fd == 0 || distance > at || !holds(data, at, distance, len) {
+             break;
+         }
+@@ -475,5 +475,5 @@
+             }
+         }
+-        let is_hurried = from >= REACH && left >= PART + 512 && counts.are_mixed();
++        let is_hurried = left >= PART + 512 && counts.are_mixed();
+         'stretches: while at < from + len {
+             let stop = at + (from + len - at).min(STRETCH);

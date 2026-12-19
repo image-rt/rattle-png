@@ -1,0 +1,48 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# planned.rt portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See ../cost/LICENSE.zstd.
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -16,5 +16,5 @@
+ use crate::{LONGEST, REACH, STRETCH};
+ use blocks::Blocks;
+-use bytes::{extend_match, load32, load64, match8, match16, match32, match_about, put};
++use bytes::{extend_match, load32, load64, match8, match_about, put};
+
+ /// A window has the input around a part, which starts at `HERE`. Any 16 bits plus a place of the part
+@@ -277,5 +277,5 @@
+ {
+     let from = at - distance;
+-    if left >= 16 && match16(data, at, from) >= len {
++    if left >= 8 && match8(data, at, from) >= len {
+         return len;
+     }
+@@ -322,5 +322,5 @@
+     ensures { result ≡ true → (len ≤ types.LONGEST) × (1 < len → specs.Repeats data.now at distance len) }
+ {
+-    match32(data, at, at - distance).max(1) >= len
++    match8(data, at, at - distance).max(1) >= len
+         || len <= LONGEST && match_about(data, at, at - distance, len) >= len
+ }
+--- a/deflate/proofs/Lib.antt
++++ b/deflate/proofs/Lib.antt
+@@ -29,8 +29,8 @@
+ shorter m n less same = sym (take-take m n _ less) ∙ ap (take m) same ∙ take-take m n _ less
+
+-pub planned-checked-returns-then-match16-len-clause-repeats :
+-    needs.planned-checked-returns-then-match16-len-clause-repeats-goal
+-planned-checked-returns-then-match16-len-clause-repeats known =
+-    rw known.from.is at (shorter _ _ known.if-match16-len.is known.match16.ensures.equal)
++pub planned-checked-returns-then-match8-len-clause-repeats :
++    needs.planned-checked-returns-then-match8-len-clause-repeats-goal
++planned-checked-returns-then-match8-len-clause-repeats known =
++    rw known.from.is at (shorter _ _ known.if-match8-len.is known.match8.ensures.equal)
+
+ pub planned-checked-returns-clause-repeats : needs.planned-checked-returns-clause-repeats-goal
+@@ -41,5 +41,5 @@
+ planned-holds-returns known is = elim known.after-if-max-len.branch [
+   | inl way ↦ elim way.after-if-max-len-2.branch [
+-    | inl short ↦ (grind_qf, λ more. shorter _ _ grind_qf known.match32.ensures.equal)
++    | inl short ↦ (grind_qf, λ more. shorter _ _ grind_qf known.match8.ensures.equal)
+     | inr long ↦ (long.if-len-le258.is,
+         λ _. shorter _ _ long.if-match_about-len.is long.match_about.ensures.equal)

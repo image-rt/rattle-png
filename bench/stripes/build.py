@@ -105,7 +105,12 @@ def check_final_flag(folder, bazel):
 
 def check_loop_bound(folder, bazel, flags, mode):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode == "stable":
+    if mode == "narrow":
+        path = folder / "deflate/src/planned.rt"
+        marker, replacement = "left >= 8 && match8(data", "left >= 7 && match8(data"
+        function = "planned-checked"
+        message = "Rejected an eight-byte match probe with only seven bytes left"
+    elif mode == "stable":
         path = folder / "deflate/src/lib.rt"
         marker, replacement = "if sum < samples * 5 { 5 }", "if sum < samples * 5 { 6 }"
         function = "stripe_key"
@@ -308,6 +313,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--probe", choices=("early", "word", "narrow"),
+                      help="vary planned match validation in the stable eight-worker build")
     mode.add_argument("--suffix", choices=("ordered", "dual", "pair", "guards"),
                       help="compare paired suffix costs and vectorized cover checks")
     mode.add_argument("--cost", choices=("literal", "batch", "quads"),
@@ -338,6 +345,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.probe:
+            args.layout = "stable"
         handoff = args.handoff or bool(args.cost or args.suffix or args.layout)
         lean = args.lean or handoff
         direct = args.direct or lean
@@ -433,10 +442,12 @@ def main():
             if stable:
                 stable_keys(folder, args.layout)
                 patches += ("stable",)
+            if args.probe:
+                patches += ("early", "word") if args.probe == "word" else (args.probe,)
             for patch in patches:
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{patch}.patch"], check=True)
-            binary = "stripes-" + args.layout
+            binary = "stripes-" + (args.probe or args.layout)
         if args.suffix:
             # Ordered moves the two independent match lookups ahead. Dual
             # expands the recurrence, then pair evaluates it with SIMD.
@@ -461,6 +472,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.probe == "narrow":
+                check_loop_bound(folder, bazel, flags, "narrow")
             if args.layout == "stable":
                 check_loop_bound(folder, bazel, flags, "stable")
             if stable or args.layout in ("fused", "packed", "smallindex", "alternating"):
