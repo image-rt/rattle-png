@@ -41,12 +41,12 @@ def prepare(folder, wide=False):
         build.write_text(text.replace('"@rattle//examples/zlib/blocks"', f'"//{folder}/blocks"'))
 
 
-def expand_search(folder):
+def expand_search(folder, tokens=24):
     """Trade some of the compact driver's memory savings for fewer hash collisions."""
     src = folder / "deflate/src"
     for file, marker, replacement, count in (
-        ("lib.rt", "let waiting = 14 * STRETCH;", "let waiting = 22 * STRETCH;", 2),
-        ("lib.rt", "16 Ki-token budget", "24 Ki-token budget", 2),
+        ("lib.rt", "let waiting = 14 * STRETCH;", f"let waiting = {tokens - 2} * STRETCH;", 2),
+        ("lib.rt", "16 Ki-token budget", f"{tokens} Ki-token budget", 2),
         ("links.rt", "_ => (15, 1 << 15),", "_ => (16, 1 << 16),", 1),
     ):
         path = src / file
@@ -165,6 +165,8 @@ def main():
                       help="use three-byte keys throughout level 6 search")
     mode.add_argument("--residual", action="store_true",
                       help="select level 6 keys from sampled Paeth residuals")
+    mode.add_argument("--residual20", action="store_true",
+                      help="sample Paeth residuals with a 20 Ki-token queue")
     mode.add_argument("--adaptive", action="store_true",
                       help="also build level 1 and adaptive stripes")
     mode.add_argument("--single-idat", action="store_true",
@@ -175,16 +177,17 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        balanced = args.balanced or args.short or args.residual
+        sampled = args.residual or args.residual20
+        balanced = args.balanced or args.short or sampled
         compact = args.compact or balanced
         wide = args.avx512 or compact
         prepare(folder, wide)
         if compact:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "compact.patch"], check=True)
             if balanced:
-                expand_search(folder)
-            if args.short or args.residual:
-                select_keys(folder, args.residual)
+                expand_search(folder, 20 if args.residual20 else 24)
+            if args.short or sampled:
+                select_keys(folder, sampled)
         driver = folder / "driver"
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
@@ -200,7 +203,7 @@ def main():
                 (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
         if wide:
-            profile = next((name for name in ("compact", "balanced", "short", "residual")
+            profile = next((name for name in ("compact", "balanced", "short", "residual", "residual20")
                             if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
