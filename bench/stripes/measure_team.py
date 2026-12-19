@@ -89,7 +89,13 @@ TUNING = {"tuning": WARM[:2] + [("inplace-alternating", 8)] + [
 ]}
 PROBE_BINARIES = ("stripes-stable", "stripes-narrow", "stripes-early", "stripes-word")
 PROBES = {"probes": WARM[:2] + [(name.replace("stripes-", "inplace-"), 8) for name in PROBE_BINARIES]}
-CPU_STUDIES = {"probes": PROBES, "tuning": TUNING, "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
+SHIFT_ROWS = (8, 12, 16)
+SHIFT_CODES = {f"stripes-shift{rows}": rows // 4 for rows in SHIFT_ROWS}
+SHIFTS = {"shifts": WARM[:2] + [("inplace-narrow", 8)] + [
+    (f"inplace-shift{rows}", 8) for rows in SHIFT_ROWS
+]}
+CPU_STUDIES = {"shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
+               "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
                "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
                "layout": LAYOUT, "index": INDEX, "alternating": ALTERNATING}
 WORKER_BINARIES = ("stripes-workspace", "stripes-reserved", "stripes-direct", "stripes-lean")
@@ -124,6 +130,8 @@ def placement(driver, trial):
 
 
 def command(name):
+    if name in SHIFT_CODES:
+        return "stripes-shift", (SHIFT_CODES[name],)
     if name in LOOP_BINARIES or name in PROBE_BINARIES or name in ("stripes-smallindex", "stripes-alternating"):
         return name, (PROTOCOLS["handoff"],)
     for protocol, code in PROTOCOLS.items():
@@ -224,6 +232,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--shifts", action="store_const", const=SHIFTS, dest="variants",
+                       help="shift two boundaries after a flat first stripe")
     study.add_argument("--probes", action="store_const", const=PROBES, dest="variants",
                        help="compare DEFLATE match probes with the same stripe prefixes")
     study.add_argument("--tuning", action="store_const", const=TUNING, dest="variants",

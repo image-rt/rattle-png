@@ -60,13 +60,13 @@ def summarize(rows):
     if set(inputs) != PHOTOS or rounds != set(range(1, len(rounds) + 1)):
         raise ValueError("expected complete photos and consecutive rounds")
     for mode, drivers in variants.items():
-        precision = 5 if mode == "probes" else 2
-        goal = 12 if mode in ("tuning", "probes") else 10
+        precision = 5 if mode in ("probes", "shifts") else 2
+        goal = 12 if mode in ("tuning", "probes", "shifts") else 10
         print(f"### {mode} ({len(rounds)} rounds)\n")
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
               f"Bytes | Growth | ≤1% | Both (≥{goal}×) | Max MiB | Worst growth |")
         print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-        cpu_rows = []
+        cpu_rows, shift_rows = [], []
         for driver, n in drivers:
             cpu, rss = defaultdict(list), []
             times, peaks, sizes = defaultdict(list), [], {}
@@ -105,12 +105,23 @@ def summarize(rows):
             both = sum(goal * typical[k] <= original[k] for k in within)
             rel = sum(sizes.values()) / sum(baseline.values()) - 1
             worst = max(sizes[k] / baseline[k] - 1 for k in sizes)
+            if mode == "shifts" and n == 8:
+                ratios = {k: original[k]/value for k, value in typical.items()}
+                worst_photo = min(ratios, key=ratios.get)
+                shift_rows.append((driver, typical["kodim20"], ratios["kodim20"], worst_photo,
+                                   ratios[worst_photo], sum(13 * typical[k] <= original[k] for k in within)))
             speed = mean(original.values()) / ns
             ratio = "—" if (driver, n) == drivers[0] else f"{current/ns:.2f}×"
             print(f"| {driver} | {n} | {ns/1e6:.3f} | {p95/1e6:.3f} | {speed:.{precision}f}× | "
                   f"{ratio} | {median(peaks)/1024:.2f} | {mean(sizes.values()):,.0f} | "
                   f"{rel:+.2%} | {len(within)} | {both} | {max(peaks)/1024:.3f} | {worst:+.3%} |")
         print()
+        if shift_rows:
+            print("| Build | kodim20 µs | kodim20 speedup | Lowest speedup | Ratio | Both (≥13×) |")
+            print("|---|---:|---:|---|---:|---:|")
+            for driver, ns20, speed20, photo, low, passed in shift_rows:
+                print(f"| {driver} | {ns20/1000:.1f} | {speed20:.5f}× | {photo} | {low:.5f}× | {passed} |")
+            print()
         if cpu_rows:
             print("| Build | CPU ms/frame | Median RSS before warm call (KiB) |")
             print("|---|---:|---:|")

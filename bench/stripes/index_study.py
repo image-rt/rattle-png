@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from history_study import images
-from measure_team import INDEX, PROBE_BINARIES, TUNING, binary, command
+from measure_team import INDEX, PROBE_BINARIES, SHIFT_CODES, SHIFTS, TUNING, binary, command
 from series import invoke, run
 from team_report import read
 from workspace_study import LONG, SYNTHETIC, batches
@@ -17,6 +17,7 @@ from workspace_study import LONG, SYNTHETIC, batches
 VARIANTS = [(command(binary(d))[0], n) for d, n in INDEX["index"][2:]] + [("stripes-alternating", 8)]
 STABLE = [(binary(d), n) for d, n in TUNING["tuning"][2:]]
 PROBES = [(d, 8) for d in PROBE_BINARIES]
+SHIFT_VARIANTS = [(binary(d), n) for d, n in SHIFTS["shifts"][2:]]
 REFERENCE = Path(__file__).resolve().parents[1] / "results/lanes-sizes.csv"
 
 
@@ -45,7 +46,8 @@ def measure(folder, grouped, writer, variants=VARIANTS):
         batch.write_bytes(b"".join(raw for _, raw in frames))
         hashes = [run.digest(raw) for _, raw in frames]
         for driver, n in variants:
-            calls = invoke(driver, dims, n, batch, len(frames), 1, inplace=True)
+            exe, args = command(driver) if driver in SHIFT_CODES else (driver, (1,))
+            calls = invoke(exe, dims, n, batch, len(frames), *args, inplace=True)
             for i, ((name, raw), (png, _, _, peak)) in enumerate(zip(frames, calls, strict=True)):
                 digest = run.digest(png)
                 key = dims, hashes[i], digest
@@ -102,12 +104,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--shifts", action="store_true", help="test partial transfers from stripes two and three")
     mode.add_argument("--probes", action="store_true", help="require identical PNGs for all match probes")
     mode.add_argument("--tuning", action="store_true", help="measure the stable stripe keys")
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
+    if args.shifts:
+        variants = SHIFT_VARIANTS
     if args.report:
         return report(read(args.report), read(str(REFERENCE)), variants)
     if not all((args.photos, args.extra, args.unseen)):
