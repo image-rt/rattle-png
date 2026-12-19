@@ -107,9 +107,23 @@ class Accounting(unittest.TestCase):
             path.write_bytes(bytes(3))
             with self.assertRaisesRegex(ValueError, "trailing frame"):
                 invoke("stripes-workspace", (1, 1, 3), 1, path, 1, 15, cpu=True, inplace=True)
-            path.write_bytes(bytes(5) + b"x")
+            # A one-pixel encode can finish before schedstat advances.
+            dims = 768, 512, 3
+            raw = random.Random(412).randbytes(math.prod(dims))
+            path.write_bytes(raw + bytes(len(raw)))
             with self.assertRaisesRegex(ValueError, "trailing frame changed"):
-                invoke("stripes-workspace", (1, 1, 3), 1, path, 2, 15, cpu=True, inplace=True)
+                invoke("stripes-workspace", dims, 1, path, 2, 15, cpu=True, inplace=True)
+
+    def test_cpu_accounting_on_full_frames(self):
+        dims = 768, 512, 3
+        raw = random.Random(87).randbytes(math.prod(dims))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "batch"
+            path.write_bytes(raw + bytes(len(raw)) + raw)
+            for driver in WORKER_BINARIES:
+                calls = invoke(driver, dims, 7, path, 3, 15, cpu=True, inplace=True)
+                self.assertEqual(len(calls), 2)
+                self.assertTrue(all(r[4] > 0 for r in calls))
 
 
 class Workspace(unittest.TestCase):
@@ -161,13 +175,11 @@ class Workspace(unittest.TestCase):
                     image.write_bytes(png)
                     self.assertEqual(run.invoke("image-png", "decode", dims, 6, image)[0], raw)
                     expected.append(png)
-                batch.write_bytes(b"".join(frames + frames[:1]))
+                batch.write_bytes(b"".join(frames))
                 for driver, mask in product(WORKER_BINARIES, range(16)):
                     with self.subTest(driver=driver, dims=dims, workers=workers, mask=mask):
-                        calls = invoke(driver, dims, workers, batch, len(frames) + 1,
-                                       mask, inplace=True, cpu=True)
+                        calls = invoke(driver, dims, workers, batch, len(frames), mask, inplace=True)
                         self.assertEqual([r[0] for r in calls], expected)
-                        self.assertTrue(all(r[4] > 0 for r in calls))
 
 
 if __name__ == "__main__":
