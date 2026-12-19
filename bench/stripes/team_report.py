@@ -6,7 +6,7 @@ from statistics import mean, median
 import sys
 
 from measure_team import (
-    AFFINITY, BALANCED, BUDGET, HISTORY, INPLACE, KEYS, MAJORITY, MEMORY,
+    AFFINITY, BALANCED, BUDGET, HISTORY, INPLACE, KEYS, LANES, MAJORITY, MEMORY,
     PHOTOS, STANDARD, binary,
 )
 
@@ -24,7 +24,7 @@ def summarize(rows):
             else:
                 studies = {"memory": MEMORY, "balanced": BALANCED, "keys": KEYS,
                            "budget": BUDGET, "inplace": INPLACE, "history": HISTORY,
-                           "majority": MAJORITY}
+                           "majority": MAJORITY, "lanes": LANES}
                 variants = studies.get(mode, STANDARD)
         name, i, pos = r["image"], int(r["round"]), int(r["position"])
         dims = tuple(int(r[k]) for k in ("width", "height", "channels"))
@@ -35,7 +35,8 @@ def summarize(rows):
         source = dims, r["input_sha256"]
         if inputs.setdefault(name, source) != source:
             raise ValueError("changed input")
-        key = name, binary(driver) if binary(driver).startswith("stripes-") else "serial", n
+        identity = "stripes-majority4" if driver == "inplace-fixed" else binary(driver)
+        key = name, identity if identity.startswith("stripes-") else "serial", n
         output = int(r["bytes"]), r["output_sha256"]
         if outputs.setdefault(key, output) != output:
             raise ValueError("changed output")

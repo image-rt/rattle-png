@@ -4,7 +4,7 @@ from io import StringIO
 import unittest
 
 from measure_team import (
-    AFFINITY, BALANCED, BUDGET, HISTORY, INPLACE, KEYS, MAJORITY, MEMORY,
+    AFFINITY, BALANCED, BUDGET, HISTORY, INPLACE, KEYS, LANES, MAJORITY, MEMORY,
     PHOTOS, STANDARD, binary, command,
 )
 from team_report import pool, summarize
@@ -92,6 +92,19 @@ class Report(unittest.TestCase):
                 row["output_sha256"] = "different"
         with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "changed output"):
             summarize(rows)
+
+    def test_lanes_keep_fixed_png_identity(self):
+        rows = list(fixtures(LANES))
+        for label, code in [("fixed", 0), ("eager", 1), ("selective", 2)]:
+            self.assertEqual(command(binary("inplace-" + label)), ("stripes-lanes", (code,)))
+        with redirect_stdout(StringIO()):
+            for r in rows:
+                if r["driver"] == "inplace-eager":
+                    r["output_sha256"] = "different"
+            summarize(rows)
+            with self.assertRaisesRegex(ValueError, "changed output"):
+                summarize(dict(r, bytes=99) if r["driver"] == "inplace-fixed" else r
+                          for r in rows)
 
     def test_majority_requires_both_profiles(self):
         self.assertEqual(command(binary("inplace-majority4")), ("stripes-majority", (4096,)))
