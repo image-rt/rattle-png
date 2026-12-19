@@ -13,7 +13,7 @@ byte stride.
 The codec uses [Rattle's zlib](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/zlib)
 directly. It has no dependency on a host image pipeline or a C codec.
 
-[Quick start](#quick-start) · [Format support](#format-support) · [Proofs](#what-is-proved) · [Tests](#test-coverage)
+[Quick start](#quick-start) · [Format support](#format-support) · [Proofs](#what-is-proved) · [Tests](#test-coverage) · [Benchmarks](bench/README.md)
 
 ## Quick start
 
@@ -140,3 +140,10 @@ interoperability suite. Both commands honor `BAZEL` and otherwise look for
 - [Proof regression checks](tests/check_proofs.py) change the CRC
   polynomial, a Paeth tie and each direction of the filter arithmetic
   in isolated temporary packages. Each change must fail its own proof.
+
+## Benchmarks
+
+The [standalone suite](bench/README.md) compares rattle-png with Rust
+`png`, libpng and libspng on identical RGB8 and RGBA8 inputs. See the
+[measurements and raw samples](bench/results/README.md) for compression
+levels 1 and 6, including encode and decode time, peak RSS and PNG size.
