@@ -23,6 +23,7 @@ fn main() {
     io::stdin().read_exact(&mut gate).unwrap();
     let start = Instant::now();
     let out = match op.as_str() {
+        "crc32" => png::crc32(0, &input).to_be_bytes().to_vec(),
         "encode" => pngcodec::encode(w, h, c, &input, 4, level).unwrap(),
         "decode" => {
             let image = pngcodec::decode(&input).unwrap();
