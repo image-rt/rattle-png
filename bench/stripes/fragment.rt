@@ -1,0 +1,10 @@
+// Appended only in the isolated build that provides Blocks::finish_open.
+ghost { from Rattle.blocks.specs use Decodes, bits };
+
+pub fn fragment(data: &[u8], out: &mut [u8]) -> usize
+    ensures { result ≤ length out.new → Decodes false (bits (take result out.new)) data.now }
+{
+    let mut blocks = Blocks::new(data, out, 32768, usize::MAX, false, false);
+    walk(data, &mut blocks, true, true, true);
+    blocks.finish_open()
+}

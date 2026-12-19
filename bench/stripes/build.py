@@ -51,10 +51,49 @@ def check_final_flag(folder, bazel):
     print("Rejected premature BFINAL in the stripe proof")
 
 
+def adaptive_drivers(folder, driver):
+    """Link the same framing and worker tree to level 1 and adaptive search."""
+    photo = folder / "photo"
+    for part in ("src", "proofs"):
+        shutil.copytree(ROOT / "bench/photo" / part, photo / part)
+    build = (ROOT / "bench/photo/BUILD.bazel").read_text()
+    (photo / "BUILD.bazel").write_text(
+        build.replace("@rattle//examples/zlib/blocks", f"//{folder}/blocks"))
+    with (photo / "src/lib.rt").open("a") as lib:
+        lib.write("\n" + (HERE / "fragment.rt").read_text())
+
+    variants = {}
+    marker = "6, Kernels::None, &mut stream"
+    for name in ("one", "adaptive"):
+        target = folder / name
+        shutil.copytree(driver, target)
+        path = target / "src/main.rt"
+        text = path.read_text()
+        if text.count(marker) != 2:
+            raise ValueError("expected exactly two stripe compression calls")
+        if name == "one":
+            text = text.replace(marker, "1, Kernels::None, &mut stream")
+            text = text.replace("[0x78, 0x9c]", "[0x78, 0x01]")
+        else:
+            text = text.replace("use deflate::Kernels;", "")
+            text = text.replace(f"deflate::deflate(&filtered, {marker})",
+                                "photo::deflate(&filtered, &mut stream, photo::Policy::Adaptive)")
+            text = text.replace(f"deflate::fragment(&filtered, {marker})",
+                                "photo::fragment(&filtered, &mut stream)")
+            build = target / "BUILD.bazel"
+            build.write_text(build.read_text().replace(f"//{folder}/deflate", f"//{photo}"))
+        path.write_text(text)
+        variants[f"stripes-{name}"] = target
+    return variants
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-proof", action="store_true")
-    parser.add_argument("--single-idat", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--adaptive", action="store_true",
+                      help="also build level 1 and adaptive stripes")
+    mode.add_argument("--single-idat", action="store_true",
                         help="build the original stripe framing control from git")
     args = parser.parse_args()
     os.chdir(ROOT)
@@ -75,10 +114,16 @@ def main():
                 (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
         (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
-        subprocess.run([bazel, "build", f"//{driver}:stripes", "//bench:driver"], check=True)
+        drivers = {binary: driver}
+        if args.adaptive:
+            drivers.update(adaptive_drivers(folder, driver))
+        targets = [f"//{path}:stripes" for path in drivers.values()]
+        subprocess.run([bazel, "build", *targets, "//bench:driver"], check=True)
         output = ROOT / ".work/bench"
         output.mkdir(parents=True, exist_ok=True)
-        for path, name in [(driver / "stripes", binary), ("bench/driver", "rattle-png")]:
+        binaries = {name: path / "stripes" for name, path in drivers.items()}
+        binaries["rattle-png"] = "bench/driver"
+        for name, path in binaries.items():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
