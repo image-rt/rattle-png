@@ -69,6 +69,19 @@ class Interop(unittest.TestCase):
             self.check_encoded(image, header(256, 128, 6), scanlines(raw, 256, 128, 4, [4]))
             self.assertEqual(run("decode", data=image), raw)
 
+    def test_crc_dispatch_and_all_slicing_tails(self):
+        w, h, c = 64, 40, 3
+        raw = random.Random(872).randbytes(w * h * c)
+        compressed = zlib.compress(scanlines(raw, w, h, c, [4]), 0)
+        start = SIG + chunk(b"IHDR", header(w, h, 2))
+        for n in (511, 512, 513, 4095, *range(4096, 4104)):
+            with self.subTest(idat_length=n):
+                first = chunk(b"IDAT", compressed[:n])
+                end = chunk(b"IDAT", compressed[n:]) + chunk(b"IEND")
+                self.assertEqual(run("decode", data=start + first + end), raw)
+                bad = first[:-1] + bytes([first[-1] ^ 1])
+                run("decode", data=start + bad + end, status=2)
+
     def test_mixed_filters_and_split_idat(self):
         for c in (3, 4):
             w, h = 13, 10
