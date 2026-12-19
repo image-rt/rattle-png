@@ -7,6 +7,7 @@ use std::io::{self, Read, Write};
 use std::time::Instant;
 
 mod frame;
+mod team;
 
 #[derive(Drop)]
 struct Piece {
@@ -48,6 +49,15 @@ fn piece(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize) -> 
     Piece { stream, size, crc, adler: checksum::adler32(&filtered) }
 }
 
+fn partition(start: usize, end: usize, row: usize, workers: usize) -> (usize, usize) {
+    assert!(workers > 1 && workers <= 16 && start < end && end <= 268435456 && row > 0);
+    let n = workers / 2;
+    let rows = (end - start) / row;
+    assert!(rows >= workers && rows <= 268435456);
+    let cut = start + (rows * n / workers).checked_mul(row).unwrap();
+    (n, cut)
+}
+
 fn split(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, workers: usize) -> Vec<Piece> {
     assert!(workers > 0 && workers <= 16 && start < end && end <= 268435456 && row > 0);
     if workers == 1 {
@@ -55,10 +65,8 @@ fn split(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, wor
         out.push(piece(pixels, row, stride, start, end));
         return out;
     }
-    let n = workers / 2;
-    let rows = (end - start) / row;
-    assert!(rows >= workers && rows <= 268435456);
-    let cut = start + (rows * n / workers).checked_mul(row).unwrap();
+    let (n, cut) = partition(start, end, row, workers);
+    assert!(n > 0 && n < workers);
     let (mut left, right) = std::thread::join(
         || split(pixels, row, stride, start, cut, n),
         || split(pixels, row, stride, cut, end, workers - n),
@@ -118,6 +126,10 @@ fn encode(w: u32, h: u32, c: u8, input: &[u8], workers: usize) -> Vec<u8> {
     assert!(row.checked_mul(h as usize) == Some(input.len()));
     let workers = if workers == 0 { workers_for(input, row) } else { workers };
     let pieces = split(input, row, c as usize, 0, input.len(), workers.min(h as usize));
+    assemble(w, h, c, pieces)
+}
+
+fn assemble(w: u32, h: u32, c: u8, pieces: Vec<Piece>) -> Vec<u8> {
     if pieces.len() == 1 {
         let part = &pieces[0];
         let mut z = Vec::new();
@@ -154,13 +166,19 @@ fn encode(w: u32, h: u32, c: u8, input: &[u8], workers: usize) -> Vec<u8> {
 #[unconfined]
 fn main() {
     let mut args = std::env::args().skip(1);
-    assert!(args.next().unwrap() == "encode");
+    let op = args.next().unwrap();
     let w: u32 = args.next().unwrap().parse().unwrap();
     let h: u32 = args.next().unwrap().parse().unwrap();
     let c: u8 = args.next().unwrap().parse().unwrap();
     let workers: usize = args.next().unwrap().parse().unwrap();
     let size: usize = args.next().unwrap().parse().unwrap();
     let path = args.next().unwrap();
+    if op == "team" {
+        let count: usize = args.next().unwrap().parse().unwrap();
+        team::run(w, h, c, workers, size, File::open(&path).unwrap(), count);
+        return;
+    }
+    assert!(op == "encode");
     let mut input = Vec::zeroed(size);
     File::open(&path).unwrap().read_exact(&mut input).unwrap();
     let mut gate = [0u8; 1];

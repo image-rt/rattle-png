@@ -115,6 +115,7 @@ def main():
         shutil.copy(ROOT / "pngcodec/src/frame.rt", driver / "src")
         binary = "stripes"
         if args.single_idat:
+            (driver / "src/team.rt").unlink()
             binary = "single-idat"
             for path in ("bench/stripes/src/main.rt", "pngcodec/src/frame.rt"):
                 content = subprocess.check_output(["git", "show", "15fabfd:" + path])
