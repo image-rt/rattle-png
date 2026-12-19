@@ -1,0 +1,43 @@
+
+// Reuse only storage. The stream, token count, marks and frequencies
+// are always constructed anew. Spelling populates the lookup tables.
+#[derive(Drop)]
+pub struct Writer {
+    keep_tokens: bool,
+    keep_tables: bool,
+    tokens: Vec<u32>,
+    tables: Option<Box<Tables>>,
+    wide: bool,
+}
+
+impl Writer {
+    pub fn new(keep_tokens: bool, keep_tables: bool) -> Writer {
+        Writer { keep_tokens, keep_tables, tokens: Vec::new(), tables: None, wide: false }
+    }
+
+    fn tokens(&mut self, capacity: usize) -> Vec<u32>
+        ensures { length result ≡ capacity }
+    {
+        let mut tokens = core::mem::replace(&mut self.tokens, Vec::new());
+        if tokens.len() != capacity {
+            tokens.clear();
+            tokens.extend_zeroed(capacity);
+        }
+        tokens
+    }
+
+    fn tables(&mut self, wide: bool) -> Box<Tables> {
+        if self.wide == wide {
+            if let Some(tables) = self.tables.take() {
+                return tables;
+            }
+        }
+        self.wide = wide;
+        Box::new(Tables::new(wide))
+    }
+
+    fn release(&mut self, tokens: Vec<u32>, tables: Box<Tables>) {
+        if self.keep_tokens { self.tokens = tokens; }
+        if self.keep_tables { self.tables = Some(tables); }
+    }
+}

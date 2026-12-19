@@ -1,0 +1,26 @@
+
+// A worker owns this value across calls. No references to input, output
+// or borrowed Blocks survive a call, including a short-output retry.
+#[derive(Drop)]
+pub struct Workspace {
+    keep_links: bool,
+    keep_plan: bool,
+    links: Option<links::Links>,
+    short: Option<links::Links>,
+    leads: Vec<u32>,
+    table: Vec<u64>,
+    window: Vec<u8>,
+    writer: blocks::Writer,
+}
+
+impl Workspace {
+    pub fn new(mask: usize) -> Workspace {
+        Workspace {
+            keep_links: mask & 1 != 0,
+            keep_plan: mask & 2 != 0,
+            links: None, short: None,
+            leads: Vec::new(), table: Vec::new(), window: Vec::new(),
+            writer: blocks::Writer::new(mask & 4 != 0, mask & 8 != 0),
+        }
+    }
+}

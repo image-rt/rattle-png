@@ -1,0 +1,225 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# Apply after the history profile to reuse level 6 storage across calls.
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -78,13 +78,13 @@
+         is_thorough: bool,
+         is_wide: bool,
++        writer: &mut Writer,
+     ) -> Blocks<'a>
+         ensures kept { (result.input ≡ input.now) × (result.last ≡ out.new) × (result.capacity ≡ capacity) }
+         ensures start { (result.at ≡ 0) × (result.room ≡ capacity) }
+     {
+-        let mut tokens = Vec::new();
+-        tokens.extend_zeroed(capacity);
++        let tokens = writer.tokens(capacity);
+         let (sink, tables, marks) = (
+             Sink::new(out, input.len()),
+-            Box::new(Tables::new(is_wide)),
++            writer.tables(is_wide),
+             Marks::new(),
+         );
+@@ -112,4 +112,5 @@
+         is_thorough: bool,
+         is_wide: bool,
++        writer: &mut Writer,
+     ) -> Blocks<'a>
+         requires { history ≤ length input.now }
+@@ -117,9 +118,8 @@
+         ensures start { (result.at ≡ history) × (result.room ≡ capacity) }
+     {
+-        let mut tokens = Vec::new();
+-        tokens.extend_zeroed(capacity);
++        let tokens = writer.tokens(capacity);
+         let (mut sink, tables, marks) = (
+             Sink::new(out, input.len()),
+-            Box::new(Tables::new(is_wide)),
++            writer.tables(is_wide),
+             Marks::new(),
+         );
+@@ -322,5 +322,5 @@
+
+     /// Ends the stream, and gives its length, which may be more than fits.
+-    pub fn finish(mut self) -> usize
++    pub fn finish(mut self, writer: &mut Writer) -> usize
+         requires { self.at ≡ length self.input }
+         ensures { result ≤ length self.last → specs.Deflates self.input (take result self.last) }
+@@ -350,9 +350,10 @@
+         );
+         sink.align();
++        writer.release(tokens, tables);
+         sink.finish()
+     }
+
+     /// A non-final prefix, byte-aligned by an empty stored block.
+-    pub fn finish_open(mut self) -> usize
++    pub fn finish_open(mut self, writer: &mut Writer) -> usize
+         requires { self.at ≡ length self.input }
+         ensures {
+@@ -385,4 +386,5 @@
+         );
+         write_stored(input, input.len(), input.len(), false, &mut sink);
++        writer.release(tokens, tables);
+         sink.finish()
+     }
+--- a/deflate/src/lib.rt
++++ b/deflate/src/lib.rt
+@@ -69,5 +69,5 @@
+
+ /// Finds tokens for all but `TAIL` bytes at most, and returns where they end.
+-fn search(data: &[u8], level: u8, is_wide: bool, blocks: &mut Blocks) -> usize
++fn search(data: &[u8], level: u8, is_wide: bool, blocks: &mut Blocks, work: &mut Workspace) -> usize
+     requires { specs.Fresh blocks.old data.now }
+     ensures { specs.Passed blocks.old blocks.new (length data.now - types.TAIL) result }
+@@ -114,9 +114,9 @@
+         },
+     };
+-    planned::search(0, data, &effort, is_wide, blocks)
++    planned::search(0, data, &effort, is_wide, blocks, work)
+ }
+
+ /// Gives the stream's length, which may be more than fits.
+-fn encode(data: &[u8], level: u8, kernels: Kernels, out: &mut [u8]) -> usize
++fn encode(data: &[u8], level: u8, kernels: Kernels, out: &mut [u8], work: &mut Workspace) -> usize
+     ensures { result ≤ length out.new → specs.Deflates data.now (take result out.new) }
+ {
+@@ -146,9 +146,10 @@
+         level > 8,
+         is_wide,
++        &mut work.writer,
+     );
+-    let at = search(data, level, is_wide, &mut blocks);
++    let at = search(data, level, is_wide, &mut blocks, work);
+     blocks.reserve(at, data.len() - at);
+     blocks.literals(at, data.len());
+-    blocks.finish()
++    blocks.finish(&mut work.writer)
+ }
+
+@@ -156,5 +157,5 @@
+
+ /// Like encode, but leave the stream open for the following stripe.
+-pub fn fragment(data: &[u8], level: u8, kernels: Kernels, out: &mut [u8]) -> usize
++pub fn fragment(data: &[u8], level: u8, kernels: Kernels, out: &mut [u8], work: &mut Workspace) -> usize
+     ensures { result ≤ length out.new → Decodes false (bits (take result out.new)) data.now }
+ {
+@@ -184,9 +185,10 @@
+         level > 8,
+         is_wide,
++        &mut work.writer,
+     );
+-    let at = search(data, level, is_wide, &mut blocks);
++    let at = search(data, level, is_wide, &mut blocks, work);
+     blocks.reserve(at, data.len() - at);
+     blocks.literals(at, data.len());
+-    blocks.finish_open()
++    blocks.finish_open(&mut work.writer)
+ }
+
+@@ -194,10 +196,10 @@
+ /// the rest of it may change. Level 0 only stores, and levels up to 10 take longer and usually give fewer bytes.
+ /// Those above are the same as 10. Data that doesn't compress is stored.
+-pub fn deflate(data: &[u8], level: u8, kernels: Kernels, out: &mut [u8]) -> usize
++pub fn deflate(data: &[u8], level: u8, kernels: Kernels, out: &mut [u8], work: &mut Workspace) -> usize
+     requires { specs.deflate_bound (length data.now) ≤ length out.old }
+     ensures { specs.Deflated data.now out.new result }
+ {
+     if level > 0 {
+-        let len = encode(data, level, kernels, out);
++        let len = encode(data, level, kernels, out, work);
+         if len <= data.len() + 5 * (data.len() / 65535 + 1) {
+             return len;
+@@ -227,5 +229,5 @@
+ // Appended to the isolated DEFLATE crate. The prefix is a non-final stored
+ // block. The stripe driver removes it after checking its length and bytes.
+-pub fn seeded(data: &[u8], history: usize, last: bool, out: &mut [u8]) -> usize
++pub fn seeded(data: &[u8], history: usize, last: bool, out: &mut [u8], work: &mut Workspace) -> usize
+     requires { (history ≤ 32768) × (history ≤ length data.now) }
+     ensures {
+@@ -242,6 +244,6 @@
+         cover: 8,
+     };
+-    let mut blocks = Blocks::seeded(history, data, out, 20 * STRETCH, 1024, false, true);
+-    planned::search(history, data, &effort, true, &mut blocks);
+-    if last { blocks.finish() } else { blocks.finish_open() }
+-}
++    let mut blocks = Blocks::seeded(history, data, out, 20 * STRETCH, 1024, false, true, &mut work.writer);
++    planned::search(history, data, &effort, true, &mut blocks, work);
++    if last { blocks.finish(&mut work.writer) } else { blocks.finish_open(&mut work.writer) }
++}
+--- a/deflate/src/links.rt
++++ b/deflate/src/links.rt
+@@ -26,4 +26,8 @@
+     /// Sized for an input of `len` bytes.
+     pub(crate) fn new(len: usize) -> Links {
++        Links::restart(len, None)
++    }
++
++    pub(crate) fn restart(len: usize, saved: Option<Links>) -> Links {
+         let (bits, size) = match len {
+             // Level 6 leaves the secondary link table unused.
+@@ -34,4 +38,13 @@
+         // Retain the current part and one part of wide-plan lookahead.
+         let places = size.min(2 * PART);
++        if let Some(mut old) = saved {
++            if old.heads.len() == size {
++                old.heads.fill(0);
++                old.earlier.fill(0);
++                old.factor = 0;
++                old.next = 0;
++                return old;
++            }
++        }
+         let (heads, earlier) = (zeros(size), zeros(places + PART));
+         Links {
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -384,5 +384,5 @@
+ }
+
+-pub(crate) fn search(start: usize, data: &[u8], effort: &Effort, is_wide: bool, blocks: &mut Blocks) -> usize
++pub(crate) fn search(start: usize, data: &[u8], effort: &Effort, is_wide: bool, blocks: &mut Blocks, work: &mut crate::Workspace) -> usize
+     requires {
+         (blocks.old.input ≡ data.now) × (blocks.old.at ≡ start)
+@@ -393,10 +393,13 @@
+     let has_short = effort.short_keys.0 > 0;
+     let (mut links, mut short_links) = (
+-        Links::new(data.len()),
+-        Links::new(if has_short { data.len() } else { 0 }),
++        Links::restart(data.len(), work.links.take()),
++        Links::restart(if has_short { data.len() } else { 0 }, work.short.take()),
+     );
+     let lead_count = if has_short { 4 * PART } else { 2 * PART };
+-    let (mut leads, mut table) = (zeros(lead_count), vec![NEVER; TABLE]);
+-    let (leads, table) = (leads.as_mut_slice(), table.as_mut_slice());
++    let mut lead_storage = core::mem::replace(&mut work.leads, Vec::new());
++    if lead_storage.len() != lead_count { lead_storage = zeros(lead_count); }
++    let mut prices = core::mem::replace(&mut work.table, Vec::new());
++    if prices.len() == TABLE { prices.fill(NEVER); } else { prices = vec![NEVER; TABLE]; }
++    let (leads, table) = (lead_storage.as_mut_slice(), prices.as_mut_slice());
+     let mut wide = if is_wide && !has_short && data.len() >= PART {
+         Some(WidePlan::new())
+@@ -405,6 +408,7 @@
+     };
+     // The window of a part near an end of the input. A rare byte stands for those before the start.
+-    let mut copy = vec![0xf7; WINDOW];
+-    let (copy, mut counts) = (copy.as_mut_slice(), Counts::new(&data[start..]));
++    let mut edges = core::mem::replace(&mut work.window, Vec::new());
++    if edges.len() == WINDOW { edges.fill(0xf7); } else { edges = vec![0xf7; WINDOW]; }
++    let (copy, mut counts) = (edges.as_mut_slice(), Counts::new(&data[start..]));
+     let (mut from, mut at, mut is_dear) = (start, start, true);
+     'parts: while from < data.len() {
+@@ -516,4 +520,13 @@
+         from += len;
+     }
++    if work.keep_links {
++        work.links = Some(links);
++        work.short = Some(short_links);
++    }
++    if work.keep_plan {
++        work.leads = lead_storage;
++        work.table = prices;
++        work.window = edges;
++    }
+     at
+ }
