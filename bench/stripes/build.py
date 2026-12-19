@@ -85,22 +85,29 @@ def check_final_flag(folder, bazel):
     print("Rejected premature BFINAL in the stripe proof")
 
 
-def check_batch(folder, bazel, flags):
-    """Three bytes remaining cannot justify four literal writes in follow."""
-    path = folder / "deflate/src/planned.rt"
+def check_loop_bound(folder, bazel, flags, pair=False):
+    """Remove one byte from the precondition for a grouped access."""
+    if pair:
+        path = folder / "deflate/src/wide_plan.rt"
+        marker, replacement = "(2 ≤ i) × (i ≤ types.links-PART)", "(1 ≤ i) × (i ≤ types.links-PART)"
+        function = "wide_plan-pair"
+    else:
+        path = folder / "deflate/src/planned.rt"
+        marker, replacement = "if stop - at >= 4 &&", "if stop - at >= 3 &&"
+        function = "planned-follow"
     source = path.read_text()
-    marker = "if stop - at >= 4 &&"
     if source.count(marker) != 1:
-        raise RuntimeError("missing literal run bound")
-    path.write_text(source.replace(marker, marker.replace("4", "3")))
+        raise RuntimeError("missing grouped access bound")
+    path.write_text(source.replace(marker, replacement))
     try:
         result = subprocess.run([bazel, "build", *flags, f"//{folder}/deflate"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if result.returncode == 0 or "error: `planned-follow` has goals" not in result.stdout:
+        if result.returncode == 0 or f"error: `{function}` has goals" not in result.stdout:
             raise RuntimeError(result.stdout)
     finally:
         path.write_text(source)
-    print("Rejected four literal writes with only three bytes left")
+    print("Rejected a suffix pair with only one position left" if pair else
+          "Rejected four literal writes with only three bytes left")
 
 
 def check_distance(folder, bazel, flags):
@@ -269,6 +276,8 @@ def main():
                       help="sample Paeth residuals with a 20 Ki-token queue")
     mode.add_argument("--handoff", action="store_true",
                       help="compare a completion barrier and alternating result slots")
+    mode.add_argument("--suffix", choices=("ordered", "dual", "pair", "guards"),
+                      help="compare paired suffix costs and vectorized cover checks")
     mode.add_argument("--cost", choices=("literal", "batch", "quads"),
                       help="vary the DEFLATE token or suffix cost loop in the handoff driver")
     mode.add_argument("--lean", action="store_true",
@@ -297,7 +306,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        handoff = args.handoff or args.cost is not None
+        handoff = args.handoff or bool(args.cost or args.suffix)
         lean = args.lean or handoff
         direct = args.direct or lean
         reserved = args.reserved or direct
@@ -382,6 +391,15 @@ def main():
             subprocess.run(["git", "apply", "--directory", folder,
                             HERE / "cost" / f"{args.cost}.patch"], check=True)
             binary = "stripes-" + args.cost
+        if args.suffix:
+            # Ordered moves the two independent match lookups ahead. Dual
+            # expands the recurrence, then pair evaluates it with SIMD.
+            chain = ("ordered", "dual", "pair")
+            patches = ("guards",) if args.suffix == "guards" else chain[:chain.index(args.suffix)+1]
+            for patch in patches:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "suffix" / f"{patch}.patch"], check=True)
+            binary = "stripes-" + args.suffix
         (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
         drivers = {binary: driver}
         if args.adaptive:
@@ -397,8 +415,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
-            if args.cost == "batch":
-                check_batch(folder, bazel, flags)
+            if args.cost == "batch" or args.suffix in ("ordered", "dual", "pair"):
+                check_loop_bound(folder, bazel, flags, pair=bool(args.suffix))
             if workspace:
                 check_tokens(folder, bazel, flags)
             if scheduling:

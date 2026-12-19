@@ -1,0 +1,61 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -308,6 +308,45 @@
+     best & HIGH
+ }
+
++/// The signed adjustment can favor a match shortened by one byte.
++#[inline(always)]
++fn shorter(table: &[u64], at: usize, len: usize) -> u64
++    requires { (types.planned-COSTS ≤ at) × (at < types.planned-COSTS + types.links-PART) × (len < 256) × (types.planned-TABLE ≤ length table.now) }
++{
++    let less = table[SHORTER + len].wrapping_add(table[at + len - 1]);
++    let all = table[at + len];
++    if less.cast_signed() < all.cast_signed() { less } else { all }
++}
++
++/// Solve adjacent suffixes together. The low word tags only the first
++/// token. Strip the next token's tag before prepending a literal.
++#[inline(always)]
++fn pair(window: &[u8], i: usize, table: &mut [u64], rest: u64) -> Option<u64>
++    requires { (2 ≤ i) × (i ≤ types.links-PART) × (types.planned-WINDOW ≤ length window.now) × (types.planned-TABLE ≤ length table.old) }
++{
++    let j = i - 2;
++    let a = table[STEPS + j];
++    let b = table[STEPS + j + 1];
++    if covers(a | b) { return None; }
++    let (x, y) = ((a & 0xff) as usize, (b & 0xff) as usize);
++    let base = COSTS + j;
++    let first = table[window[HERE + j] as usize];
++    let last = table[window[HERE + j + 1] as usize];
++    // The minimum match length is three. Shortening a three-byte
++    // match is priced out, so both usable suffixes are beyond j + 1.
++    let ma = a.wrapping_add(shorter(table, base, x));
++    let mb = b.wrapping_add(shorter(table, base + 1, y));
++
++    let high = least(mb, rest.wrapping_add(last));
++    let low = least(ma, (high & HIGH).wrapping_add(first));
++
++    table[STEPS + j] = low;
++    table[STEPS + j + 1] = high;
++    table[base] = low & HIGH;
++    table[base + 1] = high & HIGH;
++    Some(low & HIGH)
++}
++
+ /// Whether the step has the bit `COVERS`.
+ #[inline(always)]
+ fn covers(step: u64) -> bool {
+@@ -328,6 +367,11 @@
+     let (mut i, mut rest) = (PART, 0);
+     'places: while i > 0 {
+         'fours: while i > 4 {
++            if let Some(sum) = pair(window, i, table, rest) {
++                rest = sum;
++                i -= 2;
++                continue;
++            }
+             let (prices, costs) = table.split_at_mut(COSTS + i - 5);
+             if covers(costs[STEPS - COSTS + 4]) {
+                 break;

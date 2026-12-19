@@ -1,0 +1,24 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -340,14 +340,12 @@
+     let local = least(ma, (mb & HIGH).wrapping_add(first));
+     let both = (last & HIGH).wrapping_add(first);
+
+-    let low = least(local, rest.wrapping_add(both));
+-    let high = least(mb, rest.wrapping_add(last));
+-
+-    table[STEPS + j] = low;
+-    table[STEPS + j + 1] = high;
+-    table[base] = low & HIGH;
+-    table[base + 1] = high & HIGH;
+-    Some(low & HIGH)
++    let independent = u64x2::from_array([local, mb]);
++    let literals = u64x2::from_array([both, last]) + u64x2::splat(rest);
++    let best = independent.simd_min(literals);
++    *chunk_at_mut(table, STEPS + j) = best.to_array();
++    *chunk_at_mut(table, base) = (best & u64x2::splat(HIGH)).to_array();
++    Some(best.to_array()[0] & HIGH)
+ }
+
+ /// Whether the step has the bit `COVERS`.

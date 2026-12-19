@@ -1,0 +1,43 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -308,6 +308,18 @@
+     best & HIGH
+ }
+
++/// Check all eight cover flags before the unrolled scalar recurrence.
++/// A covering step can overwrite earlier positions, so it needs the
++/// original ordered path, beginning with the rightmost step.
++#[inline(always)]
++fn ordinary(table: &[u64], i: usize) -> bool
++    requires { (8 ≤ i) × (i ≤ types.links-PART) × (types.planned-TABLE ≤ length table.now) }
++{
++    let start = STEPS + i - 8;
++    let flags = four(table, start) | four(table, start + 4);
++    flags.cast::<i64>().simd_lt(i64x4::splat(0)).to_bitmask() == 0
++}
++
+ /// Whether the step has the bit `COVERS`.
+ #[inline(always)]
+ fn covers(step: u64) -> bool {
+@@ -328,6 +340,20 @@
+     let (mut i, mut rest) = (PART, 0);
+     'places: while i > 0 {
+         'fours: while i > 4 {
++            if i > 8 && ordinary(table, i) {
++                let (prices, costs) = table.split_at_mut(COSTS + i - 5);
++                rest = settle(window[HERE + i - 1], 4, rest, prices, costs);
++                rest = settle(window[HERE + i - 2], 3, rest, prices, costs);
++                rest = settle(window[HERE + i - 3], 2, rest, prices, costs);
++                rest = settle(window[HERE + i - 4], 1, rest, prices, costs);
++                let (prices, costs) = table.split_at_mut(COSTS + i - 9);
++                rest = settle(window[HERE + i - 5], 4, rest, prices, costs);
++                rest = settle(window[HERE + i - 6], 3, rest, prices, costs);
++                rest = settle(window[HERE + i - 7], 2, rest, prices, costs);
++                rest = settle(window[HERE + i - 8], 1, rest, prices, costs);
++                i -= 8;
++                continue;
++            }
+             let (prices, costs) = table.split_at_mut(COSTS + i - 5);
+             if covers(costs[STEPS - COSTS + 4]) {
+                 break;
