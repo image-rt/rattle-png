@@ -1,19 +1,21 @@
 ghost { use Rattle.png.specs.Predict as model };
 
-fn distance(x: u16, y: u16) -> u16
-    ensures { result ≡ model.distance x y }
-{
-    if x <= y { y - x } else { x - y }
-}
-
-/// Paeth's tie order is left, above, then upper left.
+/// Compare the corner to the two trisection points of [lo, hi].
+/// Inclusive comparisons keep either endpoint ahead of the corner on ties.
 pub fn paeth(a: u8, b: u8, c: u8) -> u8
     ensures { result ≡ model.paeth a b c }
 {
-    let da = distance(b as u16, c as u16);
-    let db = distance(a as u16, c as u16);
-    let dc = distance(a as u16 + b as u16, 2 * c as u16);
-    if da <= db && da <= dc { a } else if db <= dc { b } else { c }
+    let lo = if a < b { a } else { b };
+    let hi = if a < b { b } else { a };
+    let sum = a as u16 + b as u16;
+    let corner = 3 * c as u16;
+    if corner <= sum + lo as u16 {
+        hi
+    } else if corner >= sum + hi as u16 {
+        lo
+    } else {
+        c
+    }
 }
 
 pub fn predict(filter: u8, a: u8, b: u8, c: u8) -> u8

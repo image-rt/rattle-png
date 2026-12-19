@@ -10,7 +10,8 @@ LOCAL = ROOT.parent / "rattle/rattle/build/bazel"
 BAZEL = os.environ.get("BAZEL") or (LOCAL if LOCAL.is_file() else "bazel")
 MUTATIONS = (
     ("crc.rt", "0xedb88320", "0xedb88321", "crc-bit"),
-    ("predict.rt", "da <= dc", "da < dc", "predict-paeth"),
+    ("crc.rt", "t0, 0, state >> 24, d", "t0, 0, state >> 23, d", "crc-four"),
+    ("predict.rt", "corner <= sum", "corner < sum", "predict-paeth"),
     ("rows.rt", "wrapping_sub(p)", "wrapping_add(p)", "rows-filter_row"),
     ("rows.rt", "wrapping_add(p)", "wrapping_sub(p)", "rows-unfilter_row"),
 )
@@ -34,6 +35,10 @@ def main():
             # Automatic goals name the function. Explicit loop proofs point to
             # the failing tactic and the changed arithmetic in its context.
             diagnostic = f"error: `{function}` has goals" in proc.stdout
+            if function == "crc-four":
+                diagnostic = (f"{package.name}/proofs/Lib.antt:" in proc.stdout
+                              and "word k.args.state" in proc.stdout
+                              and "2 ^ 23" in proc.stdout)
             if file == "rows.rt":
                 step = "wrapping_add-coded" if function == "rows-filter_row" else "wrapping_sub-raw"
                 diagnostic |= all(s in proc.stdout for s in (
