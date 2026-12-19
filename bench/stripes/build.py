@@ -105,7 +105,12 @@ def check_final_flag(folder, bazel):
 
 def check_loop_bound(folder, bazel, flags, mode):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode == "narrow":
+    if mode == "smooth":
+        path = folder / "deflate/src/lib.rt"
+        marker, replacement = "(key, sum < samples * 4)", "(key, sum < samples * 6)"
+        function = "stripe_key"
+        message = "Rejected full matches outside the five-byte prefix class"
+    elif mode == "narrow":
         path = folder / "deflate/src/planned.rt"
         marker, replacement = "left >= 8 && match8(data", "left >= 7 && match8(data"
         function = "planned-checked"
@@ -334,6 +339,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--shortening", choices=("smooth", "whole", "whole4"),
+                      help="vary when the reverse planner tries a match one byte shorter")
     mode.add_argument("--dispatch", action="store_true",
                       help="release the Shift workers through separate start barriers")
     mode.add_argument("--shift", action="store_true",
@@ -370,7 +377,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        if args.dispatch:
+        if args.dispatch or args.shortening:
             args.shift = True
         if args.shift:
             args.probe = "narrow"
@@ -483,6 +490,12 @@ def main():
         if args.dispatch:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/dispatch.patch"], check=True)
             binary = "stripes-dispatch"
+        if args.shortening:
+            changes = ("whole", "whole4") if args.shortening == "whole4" else (args.shortening,)
+            for change in changes:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "layout" / f"{change}.patch"], check=True)
+            binary = "stripes-" + args.shortening
         if args.suffix:
             # Ordered moves the two independent match lookups ahead. Dual
             # expands the recurrence, then pair evaluates it with SIMD.
@@ -507,6 +520,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.shortening == "smooth":
+                check_loop_bound(folder, bazel, flags, "smooth")
             if args.probe == "narrow":
                 check_loop_bound(folder, bazel, flags, "narrow")
             if args.layout == "stable":

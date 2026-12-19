@@ -1,0 +1,81 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/prices.rt
++++ b/deflate/src/prices.rt
+@@ -6,12 +6,11 @@
+ use blocks::{ALL, Blocks, NEAR, distance_extra, length_extra, length_symbol, log};
+
+ /// Where a table has the prices of lengths, of lengths from the greatest down, of distances by their
+-/// class, and of taking a byte off a length. Those of literals come first. Only a wide plan fills the last.
++/// class. Those of literals come first.
+ pub(crate) const LENGTHS: usize = 258;
+ pub(crate) const DOWN: usize = LENGTHS + 512;
+ pub(crate) const CLASSES: usize = DOWN + 259;
+-pub(crate) const SHORTER: usize = CLASSES + 32;
+-pub(crate) const PRICES: usize = SHORTER + 256;
++pub(crate) const PRICES: usize = CLASSES + 32;
+
+ /// The price of a length that no match has.
+ pub(crate) const NEVER: u64 = 1 << 60;
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -6,7 +6,7 @@
+
+ use crate::links::{Links, PART};
+ use crate::planned::{HERE, HIGH, STEPS, cover, least, longest, priced, tag};
+-use crate::prices::{CLASSES, DOWN, LENGTHS, SHORTER};
++use crate::prices::{CLASSES, DOWN, LENGTHS};
+ use crate::{LONGEST, REACH};
+ use bytes::{load64, match8, match32};
+ use core::simd::prelude::*;
+@@ -283,9 +283,8 @@
+     }
+ }
+
+-/// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
+-/// `costs` starts up to four places earlier. Strip tags from both suffixes
+-/// before adding the signed shortening adjustment or comparing costs.
++/// Choose the full match or a literal. Gives what the rest of the part costs then.
++/// Strip the suffix tag before combining prices.
+ #[inline(always)]
+ fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
+     requires prices { (1 ≤ i) × (i ≤ 4) × (types.prices-PRICES ≤ length prices.now) }
+@@ -293,15 +292,7 @@
+ {
+     let step = costs[i];
+     let len = (step & 0xff) as usize;
+-    let (less, all) = (
+-        prices[SHORTER + len].wrapping_add(costs[len + i - 1] & HIGH),
+-        costs[len + i] & HIGH,
+-    );
+-    let best = step.wrapping_add(if less.cast_signed() < all.cast_signed() {
+-        less
+-    } else {
+-        all
+-    });
++    let best = step.wrapping_add(costs[len + i] & HIGH);
+     let best = least(best, rest.wrapping_add(prices[byte as usize]));
+     costs[i] = best;
+     best & HIGH
+@@ -494,11 +485,6 @@
+             }) as u32;
+             i += 1;
+         }
+-        i = 3;
+-        'lengths: while i < 256 {
+-            table[SHORTER + i] = table[LENGTHS + i - 1].wrapping_sub(table[LENGTHS + i]);
+-            i += 1;
+-        }
+         measure(
+             window.split_at(HERE - REACH - 8).1,
+             &self.offsets,
+--- a/deflate/proofs/Invariants.antt
++++ b/deflate/proofs/Invariants.antt
+@@ -267,8 +267,6 @@
+ wide_plan-impl-WidePlan-plan = record {
+   prices = λ _. Unit {0};
+   prices-measure = λ now. 32 - now.i;
+-  lengths = λ _. Unit {0};
+-  lengths-measure = λ now. 256 - now.i;
+ }
+
+ abbrev pub wide_plan-choose : given.wide_plan-choose-given

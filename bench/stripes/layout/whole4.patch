@@ -1,0 +1,29 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -319,24 +319,12 @@
+     'places: while i > 0 {
+         'fours: while i > 4 {
+             let (prices, costs) = table.split_at_mut(STEPS + i - 5);
+-            if covers(costs[4]) {
++            if covers(costs[1] | costs[2] | costs[3] | costs[4]) {
+                 break;
+             }
+             rest = settle(window[HERE + i - 1], 4, rest, prices, costs);
+-            if covers(costs[3]) {
+-                i -= 1;
+-                break;
+-            }
+             rest = settle(window[HERE + i - 2], 3, rest, prices, costs);
+-            if covers(costs[2]) {
+-                i -= 2;
+-                break;
+-            }
+             rest = settle(window[HERE + i - 3], 2, rest, prices, costs);
+-            if covers(costs[1]) {
+-                i -= 3;
+-                break;
+-            }
+             rest = settle(window[HERE + i - 4], 1, rest, prices, costs);
+             i -= 4;
+         }

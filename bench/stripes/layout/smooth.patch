@@ -1,0 +1,236 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+# planned.rt portions copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+# Modified by Anthropic and adapted for rattle-png. See ../cost/LICENSE.zstd.
+--- a/deflate/src/lib.rt
++++ b/deflate/src/lib.rt
+@@ -77,14 +77,9 @@
+         3 => return two_tables::search(data, blocks),
+         4 => return lazy::search(data, 1, blocks),
+         5 => return lazy::search(data, 3, blocks),
+-        6 => Effort {
+-            keys: stripe_keys(data),
+-            short_keys: (0, 0),
+-            long: 8,
+-            depth: 0,
+-            cover: 8,
+-        },
++        6 => stripe_effort(data),
+         7 => Effort {
++            whole: false,
+             keys: (3, 5),
+             short_keys: (0, 0),
+             long: 8,
+@@ -92,6 +87,7 @@
+             cover: 16,
+         },
+         8 => Effort {
++            whole: false,
+             keys: (5, 6),
+             short_keys: (3, 4),
+             long: 8,
+@@ -99,6 +95,7 @@
+             cover: 16,
+         },
+         9 => Effort {
++            whole: false,
+             keys: (4, 6),
+             short_keys: (3, 4),
+             long: 4,
+@@ -106,6 +103,7 @@
+             cover: 32,
+         },
+         _ => Effort {
++            whole: false,
+             keys: (4, 5),
+             short_keys: (3, 4),
+             long: 4,
+@@ -210,11 +208,11 @@
+
+ // Sample the stripe after the first filter byte, excluding the dictionary.
+ // Cap magnitudes so a few sharp edges do not dominate the choice.
+-fn stripe_key(data: &[u8]) -> u32
+-    ensures { (3 ≤ result) × (result ≤ 5) }
++fn stripe_key(data: &[u8]) -> (u32, bool)
++    ensures { (3 ≤ result.0) × (result.0 ≤ 5) × (result.1 ≡ true → result.0 ≡ 5) }
+ {
+     if data.len() <= 1 {
+-        return 5;
++        return (5, false);
+     }
+     let mut sum = 0usize;
+     let mut zeros = 0usize;
+@@ -225,13 +223,22 @@
+         zeros = zeros.saturating_add((byte == 0) as usize);
+     }
+     let samples = 1 + (data.len() - 2) / 64;
+-    if sum < samples * 5 { 5 } else if sum < samples * 8 && zeros <= (samples - 1) / 16 { 4 } else { 3 }
++    let key = if sum < samples * 5 { 5 } else if sum < samples * 8 && zeros <= (samples - 1) / 16 { 4 } else { 3 };
++    // Reuse the residual sample to choose the wide planner's alternatives.
++    (key, sum < samples * 4)
+ }
+
+ // Keep the same link prefix across changes to the block price model.
+-fn stripe_keys(data: &[u8]) -> (u32, u32) {
+-    let key = stripe_key(data);
+-    (key, key)
++fn stripe_effort(data: &[u8]) -> Effort {
++    let (key, whole) = stripe_key(data);
++    Effort {
++        whole,
++        keys: (key, key),
++        short_keys: (0, 0),
++        long: 8,
++        depth: 0,
++        cover: 8,
++    }
+ }
+
+ // Appended to the isolated DEFLATE crate. The prefix is a non-final stored
+@@ -244,13 +251,7 @@
+         × (last ≡ false → Decodes false (bits (take result out.new)) data.now)
+     }
+ {
+-    let effort = Effort {
+-        keys: stripe_keys(&data[history..]),
+-        short_keys: (0, 0),
+-        long: 8,
+-        depth: 0,
+-        cover: 8,
+-    };
++    let effort = stripe_effort(&data[history..]);
+     let mut blocks = Blocks::seeded(history, data, out, 20 * STRETCH, 1024, false, true, &mut work.writer);
+     planned::search(history, data, &effort, true, &mut blocks, work);
+     if last { blocks.finish(&mut work.writer) } else { blocks.finish_open(&mut work.writer) }
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -359,6 +359,8 @@
+
+ #[derive(Clone, Copy)]
+ pub(crate) struct Effort {
++    /// Compare only the full candidate with a literal in ordinary wide steps.
++    pub(crate) whole: bool,
+     /// By how many bytes places are linked, where literals are dear and elsewhere.
+     pub(crate) keys: (u32, u32),
+     /// The same for a second link, or 0.
+@@ -467,7 +469,7 @@
+             };
+             if let Some(wide) = whole {
+                 let ahead = data.split_at(from + left.min(2 * PART + 8)).0;
+-                wide.plan(window, ahead, from, effort.depth, &mut links, table);
++                wide.plan(window, ahead, from, effort.depth, effort.whole, &mut links, table);
+             } else if let Some(short) = &short_links {
+                 plan_both(window, from, len, effort, &links, short, table);
+             } else {
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -283,16 +283,21 @@
+     }
+ }
+
+-/// Takes the step at `i`, the same with a byte less, or a literal. Gives what the rest of the part costs then.
++/// Compare the candidate with a literal. Unless whole is set, also try a byte less.
+ /// `costs` starts up to four places earlier. Strip tags from both suffixes
+ /// before adding the signed shortening adjustment or comparing costs.
+ #[inline(always)]
+-fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64]) -> u64
++fn settle(byte: u8, i: usize, rest: u64, prices: &[u64], costs: &mut [u64], whole: bool) -> u64
+     requires prices { (1 ≤ i) × (i ≤ 4) × (types.prices-PRICES ≤ length prices.now) }
+     requires costs { 255 + i < length costs.old }
+ {
+     let step = costs[i];
+     let len = (step & 0xff) as usize;
++    if whole {
++        let best = least(step.wrapping_add(costs[len + i] & HIGH), rest.wrapping_add(prices[byte as usize]));
++        costs[i] = best;
++        return best & HIGH;
++    }
+     let (less, all) = (
+         prices[SHORTER + len].wrapping_add(costs[len + i - 1] & HIGH),
+         costs[len + i] & HIGH,
+@@ -314,8 +319,8 @@
+ }
+
+ /// Settles each place from the end. The inner loop is unrolled by hand.
+-#[inline(never)]
+-fn add_up(window: &[u8], table: &mut [u64])
++#[inline(always)]
++fn add_up(window: &[u8], table: &mut [u64], whole: bool)
+     requires { (types.planned-WINDOW ≤ length window.now) × (types.planned-TABLE ≤ length table.old) }
+ {
+     table
+@@ -331,29 +336,29 @@
+             if covers(costs[4]) {
+                 break;
+             }
+-            rest = settle(window[HERE + i - 1], 4, rest, prices, costs);
++            rest = settle(window[HERE + i - 1], 4, rest, prices, costs, whole);
+             if covers(costs[3]) {
+                 i -= 1;
+                 break;
+             }
+-            rest = settle(window[HERE + i - 2], 3, rest, prices, costs);
++            rest = settle(window[HERE + i - 2], 3, rest, prices, costs, whole);
+             if covers(costs[2]) {
+                 i -= 2;
+                 break;
+             }
+-            rest = settle(window[HERE + i - 3], 2, rest, prices, costs);
++            rest = settle(window[HERE + i - 3], 2, rest, prices, costs, whole);
+             if covers(costs[1]) {
+                 i -= 3;
+                 break;
+             }
+-            rest = settle(window[HERE + i - 4], 1, rest, prices, costs);
++            rest = settle(window[HERE + i - 4], 1, rest, prices, costs, whole);
+             i -= 4;
+         }
+         i -= 1;
+         let step = table[STEPS + i];
+         if step < COVERS {
+             let (prices, costs) = table.split_at_mut(STEPS + i - 1);
+-            rest = settle(window[HERE + i], 1, rest, prices, costs);
++            rest = settle(window[HERE + i], 1, rest, prices, costs, whole);
+             continue;
+         }
+         let (ahead, behind) = (
+@@ -474,6 +479,7 @@
+         data: &[u8],
+         from: usize,
+         depth: usize,
++        whole: bool,
+         links: &mut Links,
+         table: &mut [u64],
+     )
+@@ -494,11 +500,6 @@
+             }) as u32;
+             i += 1;
+         }
+-        i = 3;
+-        'lengths: while i < 256 {
+-            table[SHORTER + i] = table[LENGTHS + i - 1].wrapping_sub(table[LENGTHS + i]);
+-            i += 1;
+-        }
+         measure(
+             window.split_at(HERE - REACH - 8).1,
+             &self.offsets,
+@@ -513,6 +514,17 @@
+             &mut self.offsets,
+         );
+         self.lengthen(window, data, from, depth, links, table);
+-        add_up(window, table);
+-    }
+-}
++        // Specialize the inner loop once per part. The full-match
++        // path never reads the shortening table.
++        if whole {
++            add_up(window, table, true);
++        } else {
++            i = 3;
++            'lengths: while i < 256 {
++                table[SHORTER + i] = table[LENGTHS + i - 1].wrapping_sub(table[LENGTHS + i]);
++                i += 1;
++            }
++            add_up(window, table, false);
++        }
++    }
++}
