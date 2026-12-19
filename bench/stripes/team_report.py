@@ -44,8 +44,8 @@ def summarize(rows):
     for mode, drivers in variants.items():
         print(f"### {mode} ({len(rounds)} rounds)\n")
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
-              "Bytes | Growth | ≤1% | Both | Max MiB |")
-        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+              "Bytes | Growth | ≤1% | Both | Max MiB | Worst growth |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         for driver, n in drivers:
             times, peaks, sizes = defaultdict(list), [], {}
             for dims, names in groups.items():
@@ -76,11 +76,12 @@ def summarize(rows):
             within = [k for k in sizes if 100 * sizes[k] <= 101 * baseline[k]]
             both = sum(10 * typical[k] <= original[k] for k in within)
             rel = sum(sizes.values()) / sum(baseline.values()) - 1
+            worst = max(sizes[k] / baseline[k] - 1 for k in sizes)
             speed = mean(original.values()) / ns
             ratio = "—" if (driver, n) == drivers[0] else f"{current/ns:.2f}×"
             print(f"| {driver} | {n} | {ns/1e6:.3f} | {p95/1e6:.3f} | {speed:.2f}× | "
                   f"{ratio} | {median(peaks)/1024:.2f} | {mean(sizes.values()):,.0f} | "
-                  f"{rel:+.2%} | {len(within)} | {both} | {max(peaks)/1024:.3f} |")
+                  f"{rel:+.2%} | {len(within)} | {both} | {max(peaks)/1024:.3f} | {worst:+.3%} |")
         print()
 
 

@@ -25,7 +25,7 @@ class Report(unittest.TestCase):
         out = StringIO()
         with redirect_stdout(out):
             summarize(fixtures())
-        line = "| stripes-wide | 8 | 0.100 | 0.100 | 10.00× | 10.00× | 8.00 | 101 | +1.00% | 24 | 24 | 8.000 |"
+        line = "| stripes-wide | 8 | 0.100 | 0.100 | 10.00× | 10.00× | 8.00 | 101 | +1.00% | 24 | 24 | 8.000 | +1.000% |"
         self.assertEqual(out.getvalue().count(line), 2)
 
     def test_reuse_requires_matching_outputs_and_counts_priming_memory(self):
@@ -46,6 +46,16 @@ class Report(unittest.TestCase):
             summarize(rows)
             with self.assertRaises(ValueError):
                 summarize(r for r in rows if r["threads"] != 5)
+
+    def test_single_photo_over_budget_in_small_aggregate(self):
+        rows = list(fixtures(KEYS))
+        for row in rows:
+            if row["driver"] == "recycle-residual" and row["image"] == "kodim13":
+                row["bytes"] = 102
+        out = StringIO()
+        with redirect_stdout(out):
+            summarize(rows)
+        self.assertEqual(out.getvalue().count(" | +0.08% | 23 | 0 | 8.000 | +2.000% |"), 2)
 
     def test_key_study_requires_fixed_short_control(self):
         rows = list(fixtures(KEYS))
