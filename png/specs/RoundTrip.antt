@@ -1,0 +1,24 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, ℕ, length, ◌-◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌, inl, inr
+from native.List use get_or, ext_get_or
+from Rattle.png.specs.Rows use left, relates
+
+-- With a positive stride the dependency on the left is strictly earlier.
+mod _ (f stride : ℕ) (prev src coded dst : List ℕ)
+      (positive : 0 < stride) (size : length src ≡ length coded)
+      (encoded : relates f stride prev src coded (length src))
+      (decoded : relates f stride prev dst coded (length coded)) where
+
+  prefix : (n i : ℕ) → n ≤ length src → i < n → get_or src i 0 ≡ get_or dst i 0
+  prefix zero i fits bound = absurd omega
+  prefix (suc n) i fits bound =
+    let cases : (i < stride) ⊎ (stride ≤ i) = omega in
+    let neighbor : left src i stride ≡ left dst i stride =
+      elim cases [
+        inl edge ↦ grind
+        | inr prior ↦ grind (prefix n (i - stride) omega omega)
+      ] in
+    cc (encoded i omega, decoded i omega, neighbor)
+
+  pub round_trip : length src ≡ length dst → src ≡ dst
+  round_trip same = ext_get_or 0 src dst same λ i h. prefix (length src) i omega h
