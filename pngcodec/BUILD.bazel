@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "pngcodec",
+    deps = [
+        "//png",
+        "@rattle//examples/zlib/zip",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "pngcodec_test",
+    crate = ":pngcodec",
+    size = "small",
+)

@@ -1,0 +1,42 @@
+//! Non-interlaced PNG with eight bits per RGB or RGBA sample.
+#![targets("x86_64-linux")]
+#![total]
+
+/// One row plus a tag per scanline must fit the codec's working set limit.
+pub const MAX_FILTERED: usize = 1 << 28;
+
+fn layout(width: u32, height: u32, channels: u8) -> Option<(usize, usize)>
+    ensures {
+        elim result [
+            None ↦ ⊤
+            | Some pair ↦ (0 < pair.0) × (pair.0 ≤ pair.1) × (pair.1 ≤ types.MAX_FILTERED)
+                         × (0 < channels) × (pair.1 ≡ (pair.0 + 1) * height)
+        ]
+    }
+{
+    if width == 0 || height == 0 || width > 0x7fffffff || height > 0x7fffffff {
+        return None;
+    }
+    if channels != 3 && channels != 4 {
+        return None;
+    }
+    let row = width as usize * channels as usize;
+    let size = (row + 1).checked_mul(height as usize)?;
+    if size > MAX_FILTERED || size < row {
+        return None;
+    }
+    Some((row, size))
+}
+
+#[test]
+fn limits()
+    panics_only_if { ⊤ }
+{
+    assert!(layout(1, 1, 3) == Some((3, 4)));
+    assert!(layout(100, 50, 4) == Some((400, 20050)));
+    assert!(layout(0, 1, 4).is_none());
+    assert!(layout(1, 0, 4).is_none());
+    assert!(layout(1, 1, 2).is_none());
+    assert!(layout(0x7fffffff, 0x7fffffff, 4).is_none());
+    assert!(layout(0xffffffff, 1, 3).is_none());
+}
