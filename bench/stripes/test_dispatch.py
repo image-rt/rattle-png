@@ -2,11 +2,12 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+import os
 import random
 import tempfile
 import unittest
 
-from measure_team import DISPATCH, DISPATCH_CODES, command
+from measure_team import DISPATCH, DISPATCH_CODES, POOLS, POOL_WIDTHS, command, placement
 from series import invoke
 from team_report import summarize
 from test_shift import lengths, patterned
@@ -14,6 +15,33 @@ from test_team_report import fixtures
 
 
 class Dispatch(unittest.TestCase):
+    def test_pool_rotation(self):
+        for name, width in POOL_WIDTHS.items():
+            self.assertEqual(command(name), command("stripes-shift8"))
+            layouts = [placement(name.replace("stripes-", "inplace-"), i) for i in range(8)]
+            for masks in layouts:
+                self.assertEqual(len(masks), 8)
+                self.assertEqual(set.union(set(), *masks), set(range(16)))
+                for mask in masks:
+                    self.assertEqual(len(mask), width)
+                    self.assertEqual(masks.count(mask), width//2)
+                    self.assertEqual(min(mask)//8, max(mask)//8)
+            for masks in zip(*layouts):
+                self.assertEqual(len(set(masks)), 16//width)
+
+    def test_pool_scope(self):
+        before = os.sched_getaffinity(0)
+        with tempfile.TemporaryDirectory() as folder:
+            batch = Path(folder) / "batch"
+            batch.write_bytes(bytes(12))
+            for mask in (frozenset(), frozenset([max(before)+1])):
+                with self.assertRaises(ValueError):
+                    invoke("stripes-shift", (1, 2, 3), 2, batch, 2, 2, inplace=True, cores=(mask, mask))
+            pool = frozenset(sorted(before)[:2])
+            calls = invoke("stripes-shift", (1, 2, 3), 2, batch, 2, 2, inplace=True, cores=(pool, pool))
+            self.assertEqual(calls[0][0], calls[1][0])
+        self.assertEqual(os.sched_getaffinity(0), before)
+
     def test_group_reuse(self):
         rng = random.Random(8210)
         with tempfile.TemporaryDirectory() as folder:
@@ -48,15 +76,16 @@ class Dispatch(unittest.TestCase):
                         self.assertLessEqual(a[4], a[5])
                         self.assertLessEqual(a[5], a[1])
 
-    def test_identical_png_required_across_group_counts(self):
-        rows = [dict(r, cpu_ns=1000) for r in fixtures(DISPATCH)]
-        with redirect_stdout(StringIO()):
-            summarize(rows)
-            for row in rows:
-                if row["driver"] == "inplace-split2":
-                    row["output_sha256"] += "x"
-            with self.assertRaisesRegex(ValueError, "changed output"):
+    def test_identical_png_required_across_schedules(self):
+        for matrix in (DISPATCH, POOLS):
+            rows = [dict(r, cpu_ns=1000) for r in fixtures(matrix)]
+            with redirect_stdout(StringIO()):
                 summarize(rows)
+                for row in rows:
+                    if row["driver"].endswith("2"):
+                        row["output_sha256"] += "x"
+                with self.assertRaisesRegex(ValueError, "changed output"):
+                    summarize(rows)
 
 
 if __name__ == "__main__":

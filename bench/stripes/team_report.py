@@ -7,7 +7,7 @@ import sys
 
 from measure_team import (
     AFFINITY, BALANCED, BUDGET, GUARDED, HISTORY, INPLACE, KEYS, LANES, MAJORITY, MEMORY,
-    DISPATCH_CODES, LOOP_BINARIES, PROBE_BINARIES, CPU_STUDIES, PHOTOS, PLACED, STANDARD, WORKER_BINARIES, binary,
+    DISPATCH_CODES, POOL_WIDTHS, LOOP_BINARIES, PROBE_BINARIES, CPU_STUDIES, PHOTOS, PLACED, STANDARD, WORKER_BINARIES, binary,
 )
 
 
@@ -42,7 +42,7 @@ def summarize(rows):
         if ((driver, n) in PLACED or driver == "inplace-handoff-free" or identity in LOOP_BINARIES
                 or identity == "stripes-fixed" or identity.startswith(WORKER_BINARIES)):
             identity = "stripes-majority4"
-        if identity in DISPATCH_CODES:
+        if identity in DISPATCH_CODES or identity in POOL_WIDTHS:
             identity = "stripes-shift8"
         if identity in PROBE_BINARIES:
             identity = "stripes-stable"
@@ -62,8 +62,8 @@ def summarize(rows):
     if set(inputs) != PHOTOS or rounds != set(range(1, len(rounds) + 1)):
         raise ValueError("expected complete photos and consecutive rounds")
     for mode, drivers in variants.items():
-        precision = 5 if mode in ("probes", "shifts", "dispatch") else 2
-        goal = 12 if mode in ("tuning", "probes", "shifts", "dispatch") else 10
+        precision = 5 if mode in ("probes", "shifts", "dispatch", "pools") else 2
+        goal = 12 if mode in ("tuning", "probes", "shifts", "dispatch", "pools") else 10
         print(f"### {mode} ({len(rounds)} rounds)\n")
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
               f"Bytes | Growth | ≤1% | Both (≥{goal}×) | Max MiB | Worst growth |")
@@ -107,7 +107,7 @@ def summarize(rows):
             both = sum(goal * typical[k] <= original[k] for k in within)
             rel = sum(sizes.values()) / sum(baseline.values()) - 1
             worst = max(sizes[k] / baseline[k] - 1 for k in sizes)
-            if mode in ("shifts", "dispatch") and n == 8:
+            if mode in ("shifts", "dispatch", "pools") and n == 8:
                 ratios = {k: original[k]/value for k, value in typical.items()}
                 worst_photo = min(ratios, key=ratios.get)
                 shift_rows.append((driver, typical["kodim20"], ratios["kodim20"], worst_photo,

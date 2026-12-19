@@ -98,7 +98,11 @@ DISPATCH_CODES = {f"stripes-split{k}": 100*k + SHIFT_CODES["stripes-shift8"] for
 DISPATCH = {"dispatch": WARM[:2] + [("inplace-shift8", 8)] + [
     (name.replace("stripes-", "inplace-"), 8) for name in DISPATCH_CODES
 ]}
-CPU_STUDIES = {"dispatch": DISPATCH, "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
+POOL_WIDTHS = {f"stripes-pool{k}": k for k in (2, 4, 8)}
+POOLS = {"pools": WARM[:2] + [("inplace-shift8", 8)] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in POOL_WIDTHS
+]}
+CPU_STUDIES = {"pools": POOLS, "dispatch": DISPATCH, "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
                "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
                "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
                "layout": LAYOUT, "index": INDEX, "alternating": ALTERNATING}
@@ -123,7 +127,13 @@ def binary(driver):
 
 
 def placement(driver, trial):
-    """Rotate seven distinct physical cores across two L3 groups on this 395."""
+    """Rotate child thread placements on the two L3 groups of this 395."""
+    if binary(driver) in POOL_WIDTHS:
+        width = POOL_WIDTHS[binary(driver)]
+        # Give each task a pair of cores, then merge adjacent pairs
+        # within each L3 domain. All tasks retain the same mask per batch.
+        masks = [frozenset(range(base, base + width)) for base in range(0, 16, width)]
+        return tuple(masks[((i + trial) % 8) * 2 // width] for i in range(8))
     if (driver, 7) not in PLACED or driver.endswith("-free"):
         return None
     # Same caller CPU for both layouts. Over 16 rounds each CPU hosts the
@@ -134,6 +144,8 @@ def placement(driver, trial):
 
 
 def command(name):
+    if name in POOL_WIDTHS:
+        name = "stripes-shift8"
     if name in DISPATCH_CODES:
         return "stripes-dispatch", (DISPATCH_CODES[name],)
     if name in SHIFT_CODES:
@@ -238,6 +250,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--pools", action="store_const", const=POOLS, dest="variants",
+                       help="compare Shift 8 on shared and partitioned CPU sets on the 395")
     study.add_argument("--dispatch", action="store_const", const=DISPATCH, dest="variants",
                        help="compare worker wakeup groups at the eight-row limit")
     study.add_argument("--shifts", action="store_const", const=SHIFTS, dest="variants",

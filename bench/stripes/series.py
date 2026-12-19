@@ -42,15 +42,22 @@ def cpu_delta(before, after):
 def pin_workers(pid, cores, workers):
     """Bind this child only, once all tasks have reached the first frame gate."""
     tids = sorted(int(t.name) for t in Path(f"/proc/{pid}/task").iterdir())
-    if len(tids) != workers or pid not in tids or len(cores) != workers or len(set(cores)) != workers:
-        raise ValueError("expected one distinct core per worker")
-    if not set(cores) <= os.sched_getaffinity(pid):
+    if len(tids) != workers or pid not in tids or len(cores) != workers:
+        raise ValueError("expected one assignment per worker")
+    if all(isinstance(c, frozenset) for c in cores):
+        masks = cores
+    else:
+        if len(set(cores)) != workers:
+            raise ValueError("expected one distinct core per worker")
+        masks = [{c} for c in cores]
+    inherited = os.sched_getaffinity(pid)
+    if any(not mask or not mask <= inherited for mask in masks):
         raise ValueError("CPU assignment exceeds inherited affinity")
     # Place the caller first even if Linux has recycled a lower thread ID.
     tids.remove(pid)
-    for tid, core in zip([pid, *tids], cores, strict=True):
-        os.sched_setaffinity(tid, {core})
-        if os.sched_getaffinity(tid) != {core}:
+    for tid, mask in zip([pid, *tids], masks, strict=True):
+        os.sched_setaffinity(tid, mask)
+        if os.sched_getaffinity(tid) != mask:
             raise ValueError("could not bind worker")
 
 
