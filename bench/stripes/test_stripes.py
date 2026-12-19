@@ -12,6 +12,31 @@ from test_png import scanlines
 
 
 class Stripes(unittest.TestCase):
+    def check_boundaries(self, image, dims, n, rows):
+        # Each interior IDAT must end exactly at a complete scanline boundary
+        # and leave the same zlib reader ready to continue with the next stripe.
+        pos = len(run.png_header(dims))
+        stride = dims[0] * dims[2] + 1
+        reader = zlib.decompressobj()
+        offset = 0
+        for i in range(n + 2):
+            size = int.from_bytes(image[pos:pos + 4], "big")
+            self.assertEqual(image[pos + 4:pos + 8], b"IDAT")
+            payload = image[pos + 8:pos + 8 + size]
+            pos += size + 12
+            chunk = reader.decompress(payload)
+            if i == 0 or i == n + 1:
+                self.assertEqual(size, 2 if i == 0 else 4)
+                self.assertEqual(chunk, b"")
+            else:
+                self.assertGreater(len(chunk), 0)
+                self.assertEqual(len(chunk) % stride, 0)
+                self.assertEqual(chunk, rows[offset:offset + len(chunk)])
+                offset += len(chunk)
+            self.assertEqual(reader.eof, i == n + 1)
+        self.assertEqual(offset, len(rows))
+        self.assertEqual(image[pos:], run.chunk(b"IEND"))
+
     def check_image(self, dims, pixels, workers, reference=None):
         with tempfile.TemporaryDirectory() as tmp:
             raw, png = Path(tmp) / "pixels", Path(tmp) / "out.png"
@@ -26,6 +51,8 @@ class Stripes(unittest.TestCase):
                     result = run.invoke("stripes", "encode", dims, n, raw)[0]
                     if min(n, dims[1]) == 1:
                         self.assertEqual(result, serial)
+                    else:
+                        self.check_boundaries(result, dims, min(n, dims[1]), rows)
                     self.assertEqual(run.residuals(result, dims), rows)
                     self.assertEqual(result[-20:-16], zlib.adler32(rows).to_bytes(4, "big"))
                     png.write_bytes(result)
