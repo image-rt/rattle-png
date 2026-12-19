@@ -203,6 +203,8 @@ def main():
                       help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--residual20", action="store_true",
                       help="sample Paeth residuals with a 20 Ki-token queue")
+    mode.add_argument("--guarded", action="store_true",
+                      help="skip the short output buffer for noise-like stripes")
     mode.add_argument("--lanes", action="store_true",
                       help="measure bounded shifts of the in-place stripe boundaries")
     mode.add_argument("--majority", action="store_true",
@@ -219,7 +221,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        majority = args.majority or args.lanes
+        scheduling = args.lanes or args.guarded
+        majority = args.majority or scheduling
         history = args.history or majority
         sampled = args.residual or args.residual20 or history
         balanced = args.balanced or args.short or sampled
@@ -244,7 +247,7 @@ def main():
                 subprocess.run(["git", "apply", "--directory", base, HERE / patch], check=True)
                 path = crate / "src" / ("main.rt" if crate == driver else "lib.rt")
                 path.write_text(path.read_text() + (HERE / extra).read_text())
-        if args.lanes:
+        if scheduling:
             lanes = HERE / "lanes"
             subprocess.run(["git", "apply", "--directory", driver, lanes / "driver.patch"], check=True)
             team = driver / "src/team.rt"
@@ -253,6 +256,15 @@ def main():
             filtering = original[original.index(marker):]
             team.write_text((lanes / "team.rt").read_text() + "\n" +
                             (lanes / "plan.rt").read_text() + "\n" + filtering)
+            if args.guarded:
+                main = driver / "src/main.rt"
+                marker = "Vec::zeroed(skip + size - size / 8)"
+                src = main.read_text()
+                if src.count(marker) != 1:
+                    raise ValueError("missing short destination")
+                capacity = "if noisy(&data[history..]) { size + size / 64 + 4096 } else { size - size / 8 }"
+                main.write_text(src.replace(marker, f"Vec::zeroed(skip + ({capacity}))") +
+                                (lanes / "guard.rt").read_text())
         binary = "stripes"
         if args.single_idat:
             (driver / "src/team.rt").unlink()
@@ -265,7 +277,7 @@ def main():
         template = (HERE / "BUILD.template").read_text()
         if wide:
             profiles = ("compact", "balanced", "short", "residual", "residual20",
-                        "history", "majority", "lanes")
+                        "history", "majority", "lanes", "guarded")
             profile = next((name for name in profiles if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
@@ -289,7 +301,7 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
-            if args.lanes:
+            if scheduling:
                 check_boundary(driver, bazel, flags)
             if not args.single_idat:
                 check_destination(driver, bazel, flags)

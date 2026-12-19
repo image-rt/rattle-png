@@ -1,4 +1,4 @@
-"""Run after the --lanes, --majority and standard drivers have been built."""
+"""Run after the --lanes, --guarded, --majority and standard drivers have been built."""
 from pathlib import Path
 import random
 import tempfile
@@ -78,6 +78,29 @@ class Lanes(unittest.TestCase):
                                 for codec in run.CODECS:
                                     result = run.invoke(codec, "decode", dims, 6, image)[0]
                                     self.assertEqual(result, pixels)
+
+    def test_guard_can_still_retry(self):
+        # Put zeros at the sampled positions and all three Paeth neighbors.
+        # The remaining bytes are incompressible even though the sample is flat.
+        dims = 512, 160, 3
+        pitch = dims[0] * dims[2]
+        half = dims[1] // 2
+        raw = bytearray(random.Random(23).randbytes(2 * half * pitch))
+        for i in range(1, half * (pitch + 1), 512):
+            y, x = divmod(i, pitch + 1)
+            if x > 3:
+                at = (half + y) * pitch + x - 1
+                for pos in (at, at - 3, at - pitch, at - pitch - 3):
+                    raw[pos] = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "raw"
+            path.write_bytes(raw)
+            png = invoke("stripes-guarded", dims, 2, path, 1, 0, inplace=True)[0][0]
+            self.assertEqual(png, run.invoke("stripes-majority", "encode", dims, 2, path, 4096)[0])
+            (_, _), (last, rows) = parts(png, dims)
+            sample = rows[1::512]
+            self.assertGreater(sample.count(0), len(sample) // 12)
+            self.assertGreater(len(last) - 12, len(rows) - len(rows) // 8)
 
     def test_small_destination_retry_and_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:

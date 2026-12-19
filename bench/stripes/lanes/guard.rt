@@ -1,0 +1,13 @@
+
+// Sample the new residuals only. Uniform bytes hit -3..3 about 2.7%
+// of the time. Avoid a second compression pass on sparse hits.
+fn noisy(data: &[u8]) -> bool {
+    if data.len() < 32768 { return true; }
+    let mut small = 0usize;
+    for chunk in data[1..].chunks(512) {
+        assert!(!chunk.is_empty());
+        small = small.saturating_add((chunk[0].wrapping_add(3) < 7) as usize);
+    }
+    let samples = 1 + (data.len() - 2) / 512;
+    small <= samples / 12
+}
