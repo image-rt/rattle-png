@@ -9,6 +9,7 @@ import unittest
 from key_study import parts
 from measure_team import SHIFTS, command
 from series import invoke, run
+from shift_study import repeated, report, should_move
 from team_report import summarize
 from test_team_report import fixtures
 
@@ -34,6 +35,29 @@ def patterned(pitch, sizes, active):
 
 
 class Shift(unittest.TestCase):
+    def test_repeated_rows_and_inactive_neighbor(self):
+        dims = 512, 512, 3
+        pitch = 1536
+        raw = random.Random(121).randbytes(512*pitch)
+        frame = repeated(dims, raw)
+        self.assertEqual(frame[:64*pitch], raw[:pitch]*64)
+        self.assertEqual(frame[64*pitch:68*pitch], raw[64*pitch:65*pitch]*4)
+        self.assertEqual(frame[192*pitch:], raw[192*pitch:])
+        self.assertTrue(should_move(pitch, frame))
+        self.assertFalse(should_move(pitch, bytes(128*pitch)+frame[128*pitch:]))
+        with self.assertRaisesRegex(ValueError, "eight full stripes"):
+            repeated((512, 511, 3), raw)
+
+    def test_repeated_report_checks_pairs_and_unmoved_output(self):
+        rows = [dict(group="group", image="a", limit=n, shift=0, original=100, bytes=101,
+                     input_sha256="raw", output_sha256="output") for n in (0, 8, 12, 16)]
+        with redirect_stdout(StringIO()):
+            report(rows)
+            for invalid in (rows[1:], rows + rows[:1], rows[:-1] + [dict(rows[-1], shift=16)],
+                            rows[:-1] + [dict(rows[-1], bytes=102)]):
+                with self.assertRaises(ValueError):
+                    report(invalid)
+
     def test_transfers_and_reuse(self):
         rng = random.Random(299)
         with tempfile.TemporaryDirectory() as folder:
