@@ -264,7 +264,15 @@ kept **52 of 52 tuning files within 1% growth** and peaked at
 50 of 52 stayed within the limit. In a heavily loaded 48-round run,
 the change reduced wall time from 7.657 to 6.963 ms and CPU time by
 2.5% against the previous eight-worker build. That run reached 2.37×
-over warmed v0.1.0. The 12× target remains open.
+over warmed v0.1.0.
+
+In [three lower-load sweeps](bench/results/probes.md), eight workers
+checking eight bytes first reached **0.880 ms per Kodak encode**,
+**12.55×** over warmed v0.1.0 and **7.11×** over current serial.
+The previous eight-worker build reached 12.45× in the same 72 rounds
+and had lower P95 latency. PNGs were byte-identical. Peak RSS reached
+8,136 KiB in stress tests. Under contention the new build reached
+2.66× over v0.1.0 in a separate 96-round comparison.
 
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)

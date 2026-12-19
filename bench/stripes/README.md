@@ -770,3 +770,59 @@ taskset -c 0-15 python3 bench/stripes/cost_study.py --tuning \
 taskset -c 0-15 python3 bench/stripes/cost_study.py --tuning --cache \
     --photos /path/to/kodak --rounds 8 > .work/stable-cache.csv
 ```
+
+## Validating planned matches
+
+The [match probe study](../results/probes.md) holds the Stable
+prefix, worker count and stripe boundaries fixed. It varies how
+DEFLATE checks a proposed match against the input before emitting
+a token.
+
+* [Early](layout/early.patch) permits the fast loop in the first
+  32 KiB. It stops when a distance exceeds the available prefix and
+  returns control to the ordinary loop.
+* [Word](layout/word.patch) builds on Early and checks the first
+  eight bytes with a word comparison in the fast loop.
+* [Narrow](layout/narrow.patch) starts from Stable and checks eight
+  bytes in both loops. It retains the original 32 KiB start condition.
+
+Long matches still require validation through their entire proposed
+length. The AnTT changes apply prefix equality from the eight-byte
+comparison. The Narrow negative test weakens the remaining input
+bound to seven bytes and expects the proof to fail.
+
+Use the same prerequisites as the Stable study. The ranked timing
+run uses diagnostic mode 11 in a separate process. Linux thread IDs
+do not identify stripe order. The report sorts scheduled CPU times
+within each call and keeps the measured elapsed times in stripe order.
+
+```sh
+python3 bench/stripes/build.py --layout stable
+python3 bench/stripes/build.py --probe early
+python3 bench/stripes/build.py --probe word
+python3 bench/stripes/build.py --probe narrow --check-proof
+python3 bench/stripes/test_rank.py
+python3 bench/stripes/test_probes.py
+taskset -c 0-15 python3 bench/stripes/rank_study.py --photos /path/to/kodak \
+    --rounds 16 > .work/probes-rank.csv
+for id in a b c d; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --probes --rounds 12 \
+        --photos /path/to/kodak --output ".work/probes-$id.csv"
+done
+taskset -c 0-15 python3 bench/stripes/measure_team.py --probes --rounds 48 \
+    --seed 8195 --photos /path/to/kodak --output .work/probes-confirm.csv
+# Separate follow-up after the builds, proof checks and tests finish.
+for seed in 8196 8197 8198; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --probes --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/probes-after-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/rank_study.py --photos /path/to/kodak \
+    --rounds 16 > .work/probes-rank-after.csv
+taskset -c 0-15 python3 bench/stripes/rank_study.py --narrow --photos /path/to/kodak \
+    --rounds 16 > .work/probes-rank-narrow.csv
+taskset -c 0-15 python3 bench/stripes/index_study.py --probes \
+    --photos /path/to/kodak --extra /path/to/medium \
+    --unseen /path/to/reserved-jpegs > .work/probes-sizes.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --probes --rounds 8 \
+    --photos /path/to/kodak > .work/probes-hw.csv
+```
