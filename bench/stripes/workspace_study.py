@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from history_study import images
-from measure_team import WORKER_BINARIES, order
+from measure_team import PLACED, WORKER_BINARIES, binary, command, order, placement
 from series import invoke, run
 from team_report import read
 
@@ -18,6 +18,7 @@ from team_report import read
 VARIANTS = [("stripes-guarded", 0), ("stripes-workspace", 0), ("stripes-workspace", 2),
             ("stripes-workspace", 15), ("stripes-reserved", 0), ("stripes-reserved", 15)]
 LEAN = [(driver, 15) for driver in WORKER_BINARIES]
+HANDOFF = [("stripes-lean", 15)] + [(name, command(binary(name))[1][0]) for name, _ in PLACED]
 SYNTHETIC = {"noise", "mixed"}
 LONG = {"cycle", "reverse"}
 
@@ -49,7 +50,9 @@ def measure(path, group, dims, frames, writer, rounds, variants, timed):
     expected = None
     for trial in range(1, rounds + 1):
         for driver, mask in (order(variants, trial - 1) if timed else variants):
-            calls = invoke(driver, dims, 7, path, len(frames), mask, inplace=True)
+            executable = "stripes-handoff" if (driver, 7) in PLACED else driver
+            calls = invoke(executable, dims, 7, path, len(frames), mask, inplace=True,
+                           cores=placement(driver, trial - 1))
             if expected is None:
                 expected = [r[0] for r in calls]
             for i, ((name, _), (png, ns, base, peak)) in enumerate(zip(frames, calls, strict=True)):
@@ -60,10 +63,10 @@ def measure(path, group, dims, frames, writer, rounds, variants, timed):
                 writer.writerow(row + [ns] if timed else row)
 
 
-def report(rows, reference, lean=False, timed=False):
+def report(rows, reference, lean=False, timed=False, handoff=False):
     """Check PNG identity, peak KiB and optional latency by sequence."""
-    variants = LEAN if lean else VARIANTS
-    synthetic = SYNTHETIC | LONG if lean else SYNTHETIC
+    variants = HANDOFF if handoff else LEAN if lean else VARIANTS
+    synthetic = SYNTHETIC | LONG if lean or handoff else SYNTHETIC
     fixed = {(r["group"], r["image"]): (r["input_sha256"], r["output_sha256"], int(r["bytes"]))
              for r in reference if r["policy"] == "fixed"}
     seen, peaks, samples, frames = set(), defaultdict(int), defaultdict(set), {}
@@ -119,7 +122,10 @@ def report(rows, reference, lean=False, timed=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lean", action="store_true",
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--handoff", action="store_true",
+                       help="compare handoff and CPU placement against the lean driver")
+    study.add_argument("--lean", action="store_true",
                         help="compare full workspaces and alternate photos, black and noise")
     parser.add_argument("--timed", action="store_true",
                         help="rotate driver order and include latency by sequence")
@@ -132,7 +138,7 @@ def main():
     parser.add_argument("--unseen", type=Path)
     args = parser.parse_args()
     if args.report:
-        return report(read(args.report), read(args.reference), args.lean, args.timed)
+        return report(read(args.report), read(args.reference), args.lean, args.timed, args.handoff)
     if not args.photos or args.rounds < 1:
         parser.error("need a photo directory and positive rounds")
     grouped = defaultdict(list)
@@ -142,9 +148,9 @@ def main():
     writer.writerow(["trial", "group", "width", "height", "channels", "driver", "mask", "position", "image",
                      "input_sha256", "output_sha256", "bytes", "base_kib", "peak_kib"] + (["ns"] if args.timed else []))
     with tempfile.TemporaryDirectory() as tmp:
-        for group, dims, frames in batches(grouped, args.lean):
+        for group, dims, frames in batches(grouped, args.lean or args.handoff):
             measure(Path(tmp) / "raw", group, dims, frames, writer, args.rounds,
-                    LEAN if args.lean else VARIANTS, args.timed)
+                    HANDOFF if args.handoff else LEAN if args.lean else VARIANTS, args.timed)
 
 
 if __name__ == "__main__":

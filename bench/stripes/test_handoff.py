@@ -1,4 +1,6 @@
 """Exercise the two completion protocols after the lean and handoff builds."""
+from contextlib import redirect_stdout
+from io import StringIO
 import math
 import os
 from pathlib import Path
@@ -6,8 +8,51 @@ import random
 import tempfile
 import unittest
 
+from handoff_study import report
+from measure_team import HANDOFF, PHOTOS, PLACED, PLACEMENT, placement
 from series import invoke
+from team_report import summarize
+from test_team_report import fixtures
 from test_lanes import retry_frame
+
+
+class Reports(unittest.TestCase):
+    def test_placement_rotation(self):
+        for protocol in ("barrier", "handoff"):
+            prefix = "inplace-" + protocol
+            self.assertIsNone(placement(prefix + "-free", 0))
+            for layout in ("local", "split"):
+                cores = [placement(prefix + "-" + layout, i) for i in range(16)]
+                for i, assigned in enumerate(cores):
+                    self.assertEqual(assigned[0], i)
+                    self.assertEqual(len(set(assigned)), 7)
+                    self.assertEqual(len({cpu // 8 for cpu in assigned}), 1 if layout == "local" else 2)
+                for column in zip(*cores):
+                    self.assertEqual(sorted(column), list(range(16)))
+
+    def test_all_layouts_keep_lean_bytes(self):
+        with redirect_stdout(StringIO()):
+            for matrix in (HANDOFF, PLACEMENT):
+                rows = [dict(r, cpu_ns=100) for r in fixtures(matrix)]
+                summarize(rows)
+                rows[-1]["output_sha256"] = "different"
+                with self.assertRaisesRegex(ValueError, "changed output"):
+                    summarize(rows)
+
+    def test_trace_completeness_and_units(self):
+        work = {f"work{i}": 1000 for i in range(7)}
+        lag = {f"lag{i}": 1000 * i for i in range(7)}
+        rows = [dict(driver=driver, round=1, image=name, ns=9000, setup=1000, collected=8000,
+                     input_sha256=name, output_sha256=name, **work, **lag)
+                for driver, _ in PLACED for name in PHOTOS]
+        out = StringIO()
+        with redirect_stdout(out):
+            report(rows)
+            self.assertIn("inplace-handoff-free 1.0 1.0 1.0 3.0 0.0 1.0 9.0", out.getvalue())
+            for bad in (rows[1:], rows + rows[:1], rows[:-1] + [dict(rows[-1], collected=100)],
+                        rows[:-1] + [dict(rows[-1], output_sha256="changed")]):
+                with self.assertRaises(ValueError):
+                    report(bad)
 
 
 class Handoff(unittest.TestCase):

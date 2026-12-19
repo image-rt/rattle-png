@@ -57,7 +57,14 @@ RESERVED = {"reserved": WARM[:2] + [("inplace-guarded-fixed", 7)] + [
 LEAN = {"lean": WARM[:2] + [
     (f"inplace-{profile}15", 7) for profile in ("workspace", "reserved", "direct", "lean")
 ]}
-CPU_STUDIES = {"workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN}
+PROTOCOLS = {"barrier": 0, "handoff": 1}
+PLACED = [(f"inplace-{protocol}-{layout}", 7)
+          for protocol in PROTOCOLS for layout in ("free", "local", "split")]
+PLACEMENT = {"placement": WARM[:2] + [("inplace-lean15", 7)] + PLACED}
+HANDOFF = {"handoff": [v for v in PLACEMENT["placement"]
+                       if v not in PLACED or v[0].endswith("-free")]}
+CPU_STUDIES = {"workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
+               "placement": PLACEMENT, "handoff": HANDOFF}
 WORKER_BINARIES = ("stripes-workspace", "stripes-reserved", "stripes-direct", "stripes-lean")
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
@@ -78,7 +85,21 @@ def binary(driver):
     return driver.replace("recycle-", "stripes-").replace("inplace-", "stripes-")
 
 
+def placement(driver, trial):
+    """Rotate seven distinct physical cores across two L3 groups on this 395."""
+    if (driver, 7) not in PLACED or driver.endswith("-free"):
+        return None
+    # Same caller CPU for both layouts. Over 16 rounds each CPU hosts the
+    # caller once and each of the remaining thread positions once.
+    start = trial % 16
+    split = driver.endswith("-split")
+    return tuple((start + j) % 8 + 8 * ((start // 8 + j * split) % 2) for j in range(7))
+
+
 def command(name):
+    for protocol, code in PROTOCOLS.items():
+        if name.startswith(f"stripes-{protocol}-"):
+            return "stripes-handoff", (code,)
     for exe in WORKER_BINARIES:
         if name.startswith(exe):
             return exe, (int(name.removeprefix(exe)),)
@@ -155,7 +176,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
                         exe, extra = command(name_of_binary)
                         calls = invoke(exe, dims, arg, batch, len(frames), *extra,
                                        recycle=driver.startswith("recycle-"),
-                                       inplace=driver.startswith("inplace-"), cpu=cpu)
+                                       inplace=driver.startswith("inplace-"), cpu=cpu,
+                                       cores=placement(driver, i))
                     else:
                         calls = (run.invoke(driver, "encode", dims, arg, folder / name)
                                  for name in names)
@@ -173,6 +195,10 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--handoff", action="store_const", const=HANDOFF, dest="variants",
+                       help="repeat just the unpinned completion comparisons")
+    study.add_argument("--placement", action="store_const", const=PLACEMENT, dest="variants",
+                       help="compare rotating per-thread CPU assignments and result handoff")
     study.add_argument("--lean", action="store_const", const=LEAN, dest="variants",
                        help="compare full reuse with reservation, direct links and smaller buffers")
     study.add_argument("--reserved", action="store_const", const=RESERVED, dest="variants",
