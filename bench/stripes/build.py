@@ -100,6 +100,24 @@ def check_lead_count(folder, bazel, flags):
     print("Rejected undersized lead storage in the compact planner")
 
 
+def check_history(folder, bazel, flags):
+    """The planner must resume exactly where the stored prefix ends."""
+    path = folder / "deflate/src/lib.rt"
+    source = path.read_text()
+    marker = "planned::search(history, data,"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing history offset")
+    path.write_text(source.replace(marker, "planned::search(0, data,"))
+    try:
+        result = subprocess.run([bazel, "build", *flags, f"//{folder}/deflate"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0 or "seeded-search-requires-goal" not in result.stdout:
+            raise RuntimeError(result.stdout)
+    finally:
+        path.write_text(source)
+    print("Rejected search restarting before the end of the history")
+
+
 def check_destination(driver, bazel, flags):
     """An in-bounds write one byte too early can destroy the preceding row."""
     path = driver / "src/team.rt"
@@ -167,6 +185,8 @@ def main():
                       help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--residual20", action="store_true",
                       help="sample Paeth residuals with a 20 Ki-token queue")
+    mode.add_argument("--history", action="store_true",
+                      help="seed each stripe with a suffix of the previous filtered rows")
     mode.add_argument("--adaptive", action="store_true",
                       help="also build level 1 and adaptive stripes")
     mode.add_argument("--single-idat", action="store_true",
@@ -177,7 +197,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        sampled = args.residual or args.residual20
+        sampled = args.residual or args.residual20 or args.history
         balanced = args.balanced or args.short or sampled
         compact = args.compact or balanced
         wide = args.avx512 or compact
@@ -185,13 +205,21 @@ def main():
         if compact:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "compact.patch"], check=True)
             if balanced:
-                expand_search(folder, 20 if args.residual20 else 24)
+                expand_search(folder, 20 if args.residual20 or args.history else 24)
             if args.short or sampled:
                 select_keys(folder, sampled)
         driver = folder / "driver"
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
         shutil.copy(ROOT / "pngcodec/src/frame.rt", driver / "src")
+        if args.history:
+            for base, patch, crate, extra in (
+                (folder, "history.patch", folder / "deflate", "history.rt"),
+                (driver, "history-driver.patch", driver, "overlap.rt"),
+            ):
+                subprocess.run(["git", "apply", "--directory", base, HERE / patch], check=True)
+                path = crate / "src" / ("main.rt" if crate == driver else "lib.rt")
+                path.write_text(path.read_text() + (HERE / extra).read_text())
         binary = "stripes"
         if args.single_idat:
             (driver / "src/team.rt").unlink()
@@ -203,7 +231,7 @@ def main():
                 (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
         if wide:
-            profile = next((name for name in ("compact", "balanced", "short", "residual", "residual20")
+            profile = next((name for name in ("compact", "balanced", "short", "residual", "residual20", "history")
                             if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
@@ -229,6 +257,8 @@ def main():
         if args.check_proof:
             if not args.single_idat:
                 check_destination(driver, bazel, flags)
+            if args.history:
+                check_history(folder, bazel, flags)
             if compact:
                 check_lead_count(folder, bazel, flags)
             check_final_flag(folder, bazel)

@@ -1,0 +1,40 @@
+
+// A worker repeats enough whole rows to reconstruct the requested suffix.
+// Drop the excess bytes before hashing. One more raw row supplies Paeth.
+fn overlap(history: usize, row: usize) -> (usize, usize)
+    ensures { (result.0 ≤ 32768) × (result.1 ≤ 268435456) }
+{
+    assert!(history <= 32768 && row > 0 && row <= 268435456);
+    let rows = (history + row) / (row + 1);
+    let bytes = rows * (row + 1);
+    assert!(bytes >= history && bytes - history <= row);
+    (rows, bytes - history)
+}
+
+fn choose(requested: usize, row: usize, height: usize, n: usize) -> usize {
+    assert!(requested <= 32768 && requested % 4096 == 0 && n > 0);
+    let (rows, _) = overlap(requested, row);
+    if n > 1 && height / n > rows { requested } else { 0 }
+}
+
+fn with_history(data: &[u8], history: usize, first: bool, last: bool) -> Piece {
+    if history == 0 {
+        return compress(data, first, last);
+    }
+    assert!(!first && history <= 32768 && history <= data.len());
+    let size = data.len() - history;
+    assert!(size <= 268435456);
+    let skip = 5 + history;
+    let mut stream = Vec::zeroed(skip + size + size / 64 + 4096);
+    let used = deflate::seeded(data, history, last, &mut stream);
+    assert!(skip <= used && used <= stream.len());
+    stream.truncate(used);
+    // Elide exactly one stored, non-final block after checking its framing
+    // and contents. The preceding stripe already emitted these bytes.
+    assert!(stream[0] == 0);
+    assert!(stream[1..3] == (history as u16).to_le_bytes());
+    assert!(stream[3..5] == (!(history as u16)).to_le_bytes());
+    assert!(stream[5..skip] == data[..history]);
+    let crc = png::crc32(png::crc32(0, b"IDAT"), &stream[skip..]);
+    Piece { stream, skip, size, crc, adler: checksum::adler32(&data[history..]) }
+}

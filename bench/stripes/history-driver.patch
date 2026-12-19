@@ -1,0 +1,242 @@
+# Apply only to the history experiment.
+--- a/src/main.rt
++++ b/src/main.rt
+@@ -12,19 +12,23 @@
+ #[derive(Drop)]
+ struct Piece {
+     stream: Vec<u8>,
++    skip: usize,
+     size: usize,
+     adler: u32,
+     crc: u32,
+ }
+
+ // Every stripe can read the preceding raw row directly, even at a split.
+-fn piece(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize) -> Piece {
++fn piece(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, history: usize) -> Piece {
+     assert!(stride > 0 && row > 0 && row <= 268435456);
+     assert!(start < end && end <= pixels.len() && end <= 268435456);
+     let mut filtered = Vec::with_capacity(end - start + (end - start) / row);
+     let zero = Vec::zeroed(row);
+     let mut line = Vec::zeroed(row);
+-    let mut at = start;
++    let extra = if start == 0 { 0 } else { history };
++    let (rows, offset) = overlap(extra, row);
++    assert!(rows * row <= start);
++    let mut at = start - rows * row;
+     while at < end {
+         assert!(row <= end - at && (at == 0 || at >= row));
+         let prev = if at == 0 { zero.as_slice() } else { &pixels[at - row..at] };
+@@ -33,7 +37,8 @@
+         filtered.extend_from_slice(&line);
+         at += row;
+     }
+-    compress(&filtered, start == 0, end == pixels.len())
++    assert!(offset <= filtered.len());
++    with_history(&filtered[offset..], extra, start == 0, end == pixels.len())
+ }
+
+ fn compress(filtered: &[u8], first: bool, last: bool) -> Piece {
+@@ -49,7 +54,7 @@
+     assert!(used <= stream.len());
+     stream.truncate(used);
+     let crc = if first && last { 0 } else { png::crc32(png::crc32(0, b"IDAT"), &stream) };
+-    Piece { stream, size, crc, adler: checksum::adler32(filtered) }
++    Piece { stream, skip: 0, size, crc, adler: checksum::adler32(filtered) }
+ }
+
+ fn partition(start: usize, end: usize, row: usize, workers: usize) -> (usize, usize) {
+@@ -61,18 +66,18 @@
+     (n, cut)
+ }
+
+-fn split(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, workers: usize) -> Vec<Piece> {
++fn split(pixels: &[u8], row: usize, stride: usize, start: usize, end: usize, workers: usize, history: usize) -> Vec<Piece> {
+     assert!(workers > 0 && workers <= 16 && start < end && end <= 268435456 && row > 0);
+     if workers == 1 {
+         let mut out = Vec::new();
+-        out.push(piece(pixels, row, stride, start, end));
++        out.push(piece(pixels, row, stride, start, end, history));
+         return out;
+     }
+     let (n, cut) = partition(start, end, row, workers);
+     assert!(n > 0 && n < workers);
+     let (mut left, right) = std::thread::join(
+-        || split(pixels, row, stride, start, cut, n),
+-        || split(pixels, row, stride, cut, end, workers - n),
++        || split(pixels, row, stride, start, cut, n, history),
++        || split(pixels, row, stride, cut, end, workers - n, history),
+     );
+     for part in right { left.push(part); }
+     left
+@@ -122,13 +127,14 @@
+     }
+ }
+
+-fn encode(w: u32, h: u32, c: u8, input: &[u8], workers: usize) -> Vec<u8> {
++fn encode(w: u32, h: u32, c: u8, input: &[u8], workers: usize, requested: usize) -> Vec<u8> {
+     let row = w as usize * c as usize;
+     assert!(w > 0 && h > 0 && (c == 3 || c == 4));
+     assert!(input.len() + h as usize <= 268435456);
+     assert!(row.checked_mul(h as usize) == Some(input.len()));
+     let workers = if workers == 0 { workers_for(input, row) } else { workers };
+-    let pieces = split(input, row, c as usize, 0, input.len(), workers.min(h as usize));
++    let history = choose(requested, row, h as usize, workers);
++    let pieces = split(input, row, c as usize, 0, input.len(), workers.min(h as usize), history);
+     assemble(w, h, c, pieces, Vec::new())
+ }
+
+@@ -146,7 +152,8 @@
+     // Signature, IHDR, IEND and two short IDATs for the zlib header and trailer.
+     let mut total = 75usize;
+     for part in &pieces {
+-        total = total.checked_add(part.stream.len() + 12).unwrap();
++        assert!(part.skip <= part.stream.len());
++        total = total.checked_add(part.stream.len() - part.skip + 12).unwrap();
+     }
+     out.truncate(0);
+     out.reserve_exact(total);
+@@ -154,10 +161,10 @@
+     frame::chunk(&mut out, b"IDAT", &[0x78, 0x9c]);
+     let mut adler = 1;
+     for part in pieces {
+-        assert!(part.stream.len() < 2147483648);
+-        out.extend_from_slice(&(part.stream.len() as u32).to_be_bytes());
++        assert!(part.skip <= part.stream.len() && part.stream.len() < 2147483648);
++        out.extend_from_slice(&((part.stream.len() - part.skip) as u32).to_be_bytes());
+         out.extend_from_slice(b"IDAT");
+-        out.extend_from_slice(&part.stream);
++        out.extend_from_slice(&part.stream[part.skip..]);
+         out.extend_from_slice(&part.crc.to_be_bytes());
+         adler = combine(adler, part.adler, part.size);
+     }
+@@ -177,10 +184,11 @@
+     let workers: usize = args.next().unwrap().parse().unwrap();
+     let size: usize = args.next().unwrap().parse().unwrap();
+     let path = args.next().unwrap();
++    let requested: usize = args.next().unwrap().parse().unwrap();
+     if op == "team" || op == "recycle" || op == "inplace" {
+         let count: usize = args.next().unwrap().parse().unwrap();
+         team::run(w, h, c, workers, size, File::open(&path).unwrap(), count,
+-                  op == "recycle", op == "inplace");
++                  op == "recycle", op == "inplace", requested);
+         return;
+     }
+     assert!(op == "encode");
+@@ -190,7 +198,7 @@
+     eprintln!("ready");
+     io::stdin().read_exact(&mut gate).unwrap();
+     let start = Instant::now();
+-    let out = encode(w, h, c, &input, workers);
++    let out = encode(w, h, c, &input, workers, requested);
+     let elapsed = start.elapsed();
+     eprintln!("{} {}", elapsed.as_nanos(), out.len());
+     io::stdin().read_exact(&mut gate).unwrap();
+--- a/src/team.rt
++++ b/src/team.rt
+@@ -12,12 +12,13 @@
+     slots: Vec<Mutex<Option<Piece>>>,
+     gate: Barrier,
+     recycle: bool,
++    history: usize,
+     frames: Vec<Mutex<Vec<u8>>>,
+ }
+
+ #[unconfined]
+ pub fn run(w: u32, h: u32, c: u8, workers: usize, size: usize, file: File,
+-           count: usize, recycle: bool, inplace: bool) {
++           count: usize, recycle: bool, inplace: bool, requested: usize) {
+     let row = w as usize * c as usize;
+     assert!(w > 0 && h > 0 && (c == 3 || c == 4));
+     assert!(size <= 268435456 && size + h as usize <= 268435456);
+@@ -33,7 +34,8 @@
+         }
+     }
+     let input = if inplace { Vec::new() } else { Vec::zeroed(size) };
+-    let team = Team { input: RwLock::new(input), slots, gate: Barrier::new(n), recycle, frames };
++    let history = super::choose(requested, row, h as usize, n);
++    let team = Team { history, input: RwLock::new(input), slots, gate: Barrier::new(n), recycle, frames };
+     serve(&team, w, h, c, 0, size, 0, n, count, Some(file));
+ }
+
+@@ -55,7 +57,10 @@
+     let inplace = !team.frames.is_empty();
+     assert!(row > 0 && row <= 268435456);
+     let bytes = end - start;
+-    let length = row + bytes + bytes / row;
++    let extra = if lane == 0 { 0 } else { team.history };
++    let (overlap, offset) = super::overlap(extra, row);
++    let prefix = row + overlap * row;
++    let length = prefix + bytes + bytes / row + overlap;
+     if inplace {
+         assert!(lane < team.frames.len());
+         let mut frame = Vec::with_capacity(if file.is_some() { end.max(length) } else { length });
+@@ -67,10 +72,15 @@
+     for _ in 0..count {
+         if let Some(reader) = &mut file {
+             if inplace {
++                let mut first = true;
+                 for slot in &team.frames {
+                     let mut frame = slot.lock();
+                     let size = raw_end(frame.len(), row);
+-                    reader.read_exact(&mut frame[row..size]).unwrap();
++                    let (count, _) = super::overlap(if first { 0 } else { team.history }, row);
++                    let begin = row + count * row;
++                    assert!(begin <= size);
++                    reader.read_exact(&mut frame[begin..size]).unwrap();
++                    first = false;
+                 }
+             } else {
+                 reader.read_exact(&mut *team.input.write()).unwrap();
+@@ -80,20 +90,20 @@
+         }
+         let clock = Instant::now();
+         if inplace && file.is_some() {
+-            copy_edges(&team.frames, row);
++            copy_edges(&team.frames, row, team.history);
+         }
+         team.gate.wait();
+         let part = if inplace {
+             assert!(lane < team.frames.len());
+             let mut frame = team.frames[lane].lock();
+-            let rows = bytes / row;
++            let rows = bytes / row + overlap;
+             assert!(rows <= 268435456 && c > 0);
+-            assert!(row * rows == bytes && frame.len() == row + bytes + rows);
++            assert!(frame.len() == row + row * rows + rows);
+             filter_backwards(&mut frame, rows, row, c as usize);
+-            assert!(frame.len() >= row);
+-            super::compress(&frame[row..], start == 0, file.is_some())
++            assert!(frame.len() >= row + offset);
++            super::with_history(&frame[row + offset..], extra, start == 0, file.is_some())
+         } else {
+-            piece(&team.input.read(), row, c as usize, start, end)
++            piece(&team.input.read(), row, c as usize, start, end, team.history)
+         };
+         assert!(lane < team.slots.len());
+         *team.slots[lane].lock() = Some(part);
+@@ -152,14 +162,19 @@
+ }
+
+ #[partial]
+-fn copy_edges(frames: &[Mutex<Vec<u8>>], row: usize) {
++fn copy_edges(frames: &[Mutex<Vec<u8>>], row: usize, history: usize) {
+     assert!(row > 0 && row <= 268435456);
+-    let mut prev = Vec::zeroed(row);
++    let (count, _) = super::overlap(history, row);
++    let bytes = row + count * row;
++    let mut prev = Vec::zeroed(bytes);
++    let mut first = true;
+     for slot in frames {
+         let mut frame = slot.lock();
+         let end = raw_end(frame.len(), row);
+-        assert!(prev.len() == row);
+-        frame[..row].copy_from_slice(&prev);
+-        prev.copy_from_slice(&frame[end - row..end]);
++        let n = if first { row } else { bytes };
++        assert!(n <= bytes && end >= bytes && prev.len() == bytes);
++        frame[..n].copy_from_slice(&prev[..n]);
++        prev.copy_from_slice(&frame[end - bytes..end]);
++        first = false;
+     }
+ }
