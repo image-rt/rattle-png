@@ -16,7 +16,10 @@ def git(*args):
     return subprocess.check_output(["git", "-C", RATTLE, *args])
 
 
-def prepare(folder):
+PROCESSOR = "x86-64-v4+vbmi2+vnni+vpopcntdq"
+
+
+def prepare(folder, wide=False):
     archive = git("archive", REV + ":rattle/examples/zlib", "blocks", "deflate")
     subprocess.run(["tar", "-x", "-C", folder], input=archive, check=True)
     # Four implementation files are links to Rattle's third_party tree.
@@ -32,6 +35,8 @@ def prepare(folder):
     for crate in ("blocks", "deflate"):
         build = folder / crate / "BUILD.bazel"
         text = "".join(line for line in build.read_text().splitlines(True) if "PROCESSOR" not in line)
+        if wide:
+            text = text.replace("rattle_library(\n", f'rattle_library(\n    processor = "{PROCESSOR}",\n')
         text = text.replace('"//', '"@rattle//')
         build.write_text(text.replace('"@rattle//examples/zlib/blocks"', f'"//{folder}/blocks"'))
 
@@ -91,6 +96,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-proof", action="store_true")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--avx512", action="store_true",
+                      help="use Rattle's AVX-512 kernels in a separate level 6 driver")
     mode.add_argument("--adaptive", action="store_true",
                       help="also build level 1 and adaptive stripes")
     mode.add_argument("--single-idat", action="store_true",
@@ -101,7 +108,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        prepare(folder)
+        prepare(folder, args.avx512)
         driver = folder / "driver"
         for name in ("src", "proofs"):
             shutil.copytree(HERE / name, driver / name)
@@ -113,16 +120,25 @@ def main():
                 content = subprocess.check_output(["git", "show", "15fabfd:" + path])
                 (driver / "src" / Path(path).name).write_bytes(content)
         template = (HERE / "BUILD.template").read_text()
+        if args.avx512:
+            binary = "stripes-wide"
+            path = driver / "src/main.rt"
+            source = path.read_text()
+            if source.count("Kernels::None") != 2:
+                raise ValueError("expected both kernel choices")
+            path.write_text(source.replace("Kernels::None", "Kernels::Avx512"))
+            template = template.replace("    o3 = True,", f'    o3 = True,\n    processor = "{PROCESSOR}",')
         (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
         drivers = {binary: driver}
         if args.adaptive:
             drivers.update(adaptive_drivers(folder, driver))
         targets = [f"//{path}:stripes" for path in drivers.values()]
-        subprocess.run([bazel, "build", *targets, "//bench:driver"], check=True)
+        flags = ["--define=variant=assembly"] if args.avx512 else []
+        subprocess.run([bazel, "build", *flags, *targets, "//bench:driver"], check=True)
         output = ROOT / ".work/bench"
         output.mkdir(parents=True, exist_ok=True)
         binaries = {name: path / "stripes" for name, path in drivers.items()}
-        binaries["rattle-png"] = "bench/driver"
+        binaries["serial-wide" if args.avx512 else "rattle-png"] = "bench/driver"
         for name, path in binaries.items():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
