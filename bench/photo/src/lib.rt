@@ -31,7 +31,8 @@ pub fn deflate(data: &[u8], out: &mut [u8], policy: u8) -> usize
         3 => literals(data, out, usize::MAX),
         4 => pairs(data, out, false, usize::MAX),
         5 => pairs(data, out, true, usize::MAX),
-        _ => phased(data, out),
+        6 => phased(data, out, false),
+        _ => phased(data, out, true),
     };
     if size <= data.len() + 5 * (data.len() / 65535 + 1) {
         return size;
@@ -92,7 +93,8 @@ fn pairs(data: &[u8], out: &mut [u8], sparse: bool, apart: usize) -> usize
 
 /// Keep two adjacent keys per group to catch odd scanline offsets. Look at
 /// every position for a short time after a hit, then return to long steps.
-fn phased(data: &[u8], out: &mut [u8]) -> usize
+#[inline(always)]
+fn phased(data: &[u8], out: &mut [u8], tail: bool) -> usize
     ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
 {
     let mut heads = Vec::zeroed(16384);
@@ -115,7 +117,12 @@ fn phased(data: &[u8], out: &mut [u8]) -> usize
                     }
                     blocks.repeat(distance, len);
                     at = pos + len;
-                    dense = 12;
+                    // Seeding the last byte allows an uninterrupted run to
+                    // continue at distance 1 instead of the previous length.
+                    if tail && data.len() - at >= 8 {
+                        probe(data, at - 1, &mut heads, true);
+                    }
+                    dense = if tail { 40 } else { 12 };
                     continue;
                 }
             }
