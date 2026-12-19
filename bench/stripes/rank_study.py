@@ -16,8 +16,8 @@ from team_report import read
 N = 8
 
 
-def trace(folder, photos, rounds, writer):
-    driver = "stripes-stable"
+def trace(folder, photos, rounds, writer, narrow=False):
+    driver = "stripes-narrow" if narrow else "stripes-stable"
     groups, sources, expected = prepare(folder, photos, {"control": [("inplace-stable", N)]})
     rng = random.Random(8194)
     fields = [f"{kind}{i}" for i in range(N) for kind in ("work", "lag")]
@@ -33,7 +33,7 @@ def trace(folder, photos, rounds, writer):
             for i, (name, call) in enumerate(zip(sequence, calls, strict=True)):
                 png, ns, _, _, *detail = call
                 digest = run.digest(png)
-                if digest != expected[name, driver, N]:
+                if digest != expected[name, "stripes-stable", N]:
                     raise ValueError("different PNG from serial stripes")
                 if i:
                     writer.writerow([trial+1, name, sources[name], digest, ns, *detail])
@@ -73,6 +73,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--photos", type=Path)
     mode.add_argument("--report")
+    parser.add_argument("--narrow", action="store_true", help="trace Narrow against Stable PNGs")
     parser.add_argument("--rounds", type=int, default=16)
     args = parser.parse_args()
     if args.report:
@@ -81,4 +82,4 @@ if __name__ == "__main__":
         if args.rounds < 2 or args.rounds % 2:
             parser.error("need a positive even number of rounds")
         with tempfile.TemporaryDirectory() as tmp:
-            trace(Path(tmp), args.photos, args.rounds, csv.writer(sys.stdout, lineterminator="\n"))
+            trace(Path(tmp), args.photos, args.rounds, csv.writer(sys.stdout, lineterminator="\n"), args.narrow)

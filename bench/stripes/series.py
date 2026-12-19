@@ -74,7 +74,7 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
     op = "inplace" if inplace else "recycle" if recycle else "team"
     workers = min(arg, h) if driver.startswith("stripes-") else 1
     diagnostics = {"stripes-lanes": 1 + workers, "stripes-handoff": 2 + 2 * workers}
-    if driver == "stripes-stable":
+    if driver in ("stripes-stable", "stripes-narrow"):
         diagnostics[driver] = 2 + 2 * workers
     fields = diagnostics.get(driver, 0) if extra and extra[0] >= 10 else 0
     cmd = [run.BUILD / driver, op, *map(str, dims), str(arg), str(size), source, *map(str, extra), str(count)]
