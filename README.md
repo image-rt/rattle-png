@@ -80,6 +80,7 @@ unfilter_row(filter_row(raw, previous), previous) = raw
 | --- | --- |
 | The incremental checksum follows the reflected CRC-32 recurrence | [Model](png/specs/Crc.antt) · [Slicing proof](png/proofs/Slicing.antt) · [Implementation](png/src/crc.rt) |
 | Predictions follow the five formulas, including Paeth tie priority | [Model](png/specs/Predict.antt) · [Implementation](png/src/predict.rt) |
+| All 16 SIMD lanes predict the same value as scalar Paeth | [Implementation](png/src/wide.rt) · [Proof](png/proofs/Lib.antt) |
 | Both row functions satisfy the same byte reconstruction relation | [Contract](png/specs/Rows.antt) · [Loop invariants](png/proofs/Invariants.antt) · [Proofs](png/proofs/Lib.antt) |
 | The reconstruction relation determines a unique row | [Induction on the reconstructed prefix](png/specs/RoundTrip.antt) |
 | The codec loops terminate and accesses stay within their buffers under Rattle's assumptions | [Layout checks](pngcodec/src/lib.rt) · [Loop invariants](pngcodec/proofs/Invariants.antt) |
@@ -133,19 +134,30 @@ interoperability suite. Both commands honor `BAZEL` and otherwise look for
 - [Independent Python checks](tests/test_png.py) cover 110 combinations
   of channel count, filter and level, using signed Paeth distances and
   Python zlib. They exercise multi-block streams, mixed filters and IDAT
-  boundaries down to one compressed byte per chunk.
+  boundaries down to one compressed byte per chunk. Another 70 cases
+  cover both pixel layouts at widths 1 through 35, including every
+  possible SIMD tail length.
 - Rejection tests cover every truncation and a bit flip at every byte
   position of a small valid image, malformed headers, invalid chunk
   ordering, wrong decompressed lengths and bad checksums.
 - [Proof regression checks](tests/check_proofs.py) change the CRC
-  polynomial, a CRC byte shift, a Paeth tie and each direction of the filter arithmetic
-  in isolated temporary packages. Each change must fail its own proof.
+  polynomial, a CRC byte shift, scalar and SIMD Paeth ties and each direction
+  of the filter arithmetic in isolated packages. All six must fail their proofs.
+- [Parallel encoder tests](bench/stripes/test_stripes.py) exercise 73 image
+  and worker combinations with four readers and incremental inflation.
+  These run separately with the [experiment build](bench/stripes/README.md).
 
 ## Benchmarks
 
-[Runtime experiments](bench/results/runtime.md) compare the original
+[Single-image encoding](bench/results/stripes.md) measures the default
+16-lane Paeth filter and an experimental parallel encoder. On 24 Kodak
+photos, SIMD sped up filtering 3.59× and full encoding 1.15× over the
+previous scalar implementation with byte-identical files. Parallel DEFLATE
+remains in the benchmark suite. The library and CLI run on one thread.
+
+[Earlier runtime experiments](bench/results/runtime.md) compare the original
 codec with verified CRC slicing and a two-threshold Paeth predictor.
-On 24 Kodak photos the new default encoded 1.53× and decoded 2.45×
+On 24 Kodak photos those changes encoded 1.53× and decoded 2.45×
 as fast in an interleaved level 6 benchmark with byte-identical output.
 The report separates single-image latency from multi-process throughput.
 

@@ -7,6 +7,8 @@ libpng and libspng. The benchmark lives outside the library build.
 levels and four workloads.
 [Runtime experiments](results/runtime.md) compare the original and
 optimized Rattle builds and include the parallel throughput measurements.
+The [single-image experiment](stripes/README.md) measures SIMD Paeth and
+parallel DEFLATE with [latency, peak RSS and size results](results/stripes.md).
 
 ## Run from the repository root
 
