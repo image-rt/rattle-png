@@ -5,7 +5,7 @@ import gzip
 from statistics import mean, median
 import sys
 
-from measure_team import AFFINITY, BALANCED, KEYS, MEMORY, PHOTOS, STANDARD, binary
+from measure_team import AFFINITY, BALANCED, BUDGET, KEYS, MEMORY, PHOTOS, STANDARD, binary
 
 
 def summarize(rows):
@@ -19,7 +19,8 @@ def summarize(rows):
             if mode in AFFINITY:
                 variants = AFFINITY
             else:
-                variants = {"memory": MEMORY, "balanced": BALANCED, "keys": KEYS}.get(mode, STANDARD)
+                studies = {"memory": MEMORY, "balanced": BALANCED, "keys": KEYS, "budget": BUDGET}
+                variants = studies.get(mode, STANDARD)
         name, i, pos = r["image"], int(r["round"]), int(r["position"])
         dims = tuple(int(r[k]) for k in ("width", "height", "channels"))
         if (driver, n) not in variants.get(mode, ()) or name not in PHOTOS:

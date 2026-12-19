@@ -27,6 +27,9 @@ KEYS = {"keys": WARM[:2] + [
     (driver, n) for n in (6, 7)
     for driver in ("recycle-balanced", "recycle-short", "recycle-residual")
 ]}
+BUDGET = {"budget": WARM[:2] + [
+    ("recycle-compact", 7), ("recycle-balanced", 6), ("recycle-residual", 6)
+]}
 # Host-specific masks for the Ryzen AI Max+ 395 used in the key study.
 # Verify topology with lscpu before interpreting these as cache groups.
 MASKS = {"cpu0-15": range(16), "cpu0-7": range(8), "cpu8-15": range(8, 16),
@@ -118,6 +121,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--budget", action="store_const", const=BUDGET, dest="variants",
+                       help="pair the three candidate encoders under 8 MiB")
     study.add_argument("--affinity", action="store_const", const=AFFINITY, dest="variants",
                        help="interleave four CPU masks for the six-worker key study")
     study.add_argument("--keys", action="store_const", const=KEYS, dest="variants",

@@ -3,7 +3,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from measure_team import AFFINITY, BALANCED, KEYS, MEMORY, PHOTOS, STANDARD
+from measure_team import AFFINITY, BALANCED, BUDGET, KEYS, MEMORY, PHOTOS, STANDARD
 from team_report import summarize
 
 
@@ -66,6 +66,14 @@ class Report(unittest.TestCase):
             rows[-1]["output_sha256"] = "changed"
             with self.assertRaisesRegex(ValueError, "changed output"):
                 summarize(rows)
+
+    def test_budget_pairs_specific_worker_counts(self):
+        rows = list(fixtures(BUDGET))
+        with redirect_stdout(StringIO()):
+            summarize(rows)
+            with self.assertRaises(ValueError):
+                summarize(dict(r, threads=6) if r["driver"] == "recycle-compact" else r
+                          for r in rows)
 
     def test_key_study_requires_fixed_short_control(self):
         rows = list(fixtures(KEYS))
