@@ -118,6 +118,34 @@ def check_history(folder, bazel, flags):
     print("Rejected search restarting before the end of the history")
 
 
+def workspace_profile(folder):
+    """Apply the isolated workspace changes after the guarded level 6 build."""
+    src = HERE / "workspace"
+    subprocess.run(["git", "apply", "--directory", folder,
+                    src / "deflate.patch", src / "driver.patch"], check=True)
+    for crate, extra in (("blocks", "writer.rt"), ("deflate", "search.rt")):
+        path = folder / crate / "src/lib.rt"
+        path.write_text(path.read_text() + (src / extra).read_text())
+
+
+def check_tokens(folder, bazel, flags):
+    """A nonempty saved token buffer may still have the wrong length."""
+    path = folder / "blocks/src/lib.rt"
+    source = path.read_text()
+    marker = "if tokens.len() != capacity {"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing token size check")
+    path.write_text(source.replace(marker, "if tokens.is_empty() {"))
+    try:
+        result = subprocess.run([bazel, "build", *flags, f"//{folder}/blocks"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0 or "error: `impl-Writer-tokens` has goals" not in result.stdout:
+            raise RuntimeError(result.stdout)
+    finally:
+        path.write_text(source)
+    print("Rejected reuse of a token buffer with an unchecked length")
+
+
 def check_boundary(driver, bazel, flags):
     """Moving past the reserved row margin must fail the postcondition."""
     path = driver / "src/team.rt"
@@ -203,6 +231,8 @@ def main():
                       help="select level 6 keys from sampled Paeth residuals")
     mode.add_argument("--residual20", action="store_true",
                       help="sample Paeth residuals with a 20 Ki-token queue")
+    mode.add_argument("--workspace", action="store_true",
+                      help="reuse selected DEFLATE buffers on each fixed worker")
     mode.add_argument("--guarded", action="store_true",
                       help="skip the short output buffer for noise-like stripes")
     mode.add_argument("--lanes", action="store_true",
@@ -221,7 +251,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        scheduling = args.lanes or args.guarded
+        guarded = args.guarded or args.workspace
+        scheduling = args.lanes or guarded
         majority = args.majority or scheduling
         history = args.history or majority
         sampled = args.residual or args.residual20 or history
@@ -256,7 +287,7 @@ def main():
             filtering = original[original.index(marker):]
             team.write_text((lanes / "team.rt").read_text() + "\n" +
                             (lanes / "plan.rt").read_text() + "\n" + filtering)
-            if args.guarded:
+            if guarded:
                 main = driver / "src/main.rt"
                 marker = "Vec::zeroed(skip + size - size / 8)"
                 src = main.read_text()
@@ -277,7 +308,7 @@ def main():
         template = (HERE / "BUILD.template").read_text()
         if wide:
             profiles = ("compact", "balanced", "short", "residual", "residual20",
-                        "history", "majority", "lanes", "guarded")
+                        "history", "majority", "lanes", "guarded", "workspace")
             profile = next((name for name in profiles if getattr(args, name)), "wide")
             binary = "stripes-" + profile
             path = driver / "src/main.rt"
@@ -286,6 +317,8 @@ def main():
                 raise ValueError("expected both kernel choices")
             path.write_text(source.replace("Kernels::None", "Kernels::Avx512"))
             template = template.replace("    o3 = True,", f'    o3 = True,\n    processor = "{PROCESSOR}",')
+        if args.workspace:
+            workspace_profile(folder)
         (driver / "BUILD.bazel").write_text(template.replace("PREFIX", str(folder)))
         drivers = {binary: driver}
         if args.adaptive:
@@ -301,6 +334,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.workspace:
+                check_tokens(folder, bazel, flags)
             if scheduling:
                 check_boundary(driver, bazel, flags)
             if not args.single_idat:

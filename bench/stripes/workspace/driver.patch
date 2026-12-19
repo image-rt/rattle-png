@@ -1,0 +1,93 @@
+--- a/driver/src/main.rt
++++ b/driver/src/main.rt
+@@ -39,8 +39,9 @@
+     }
+     assert!(offset <= filtered.len());
+-    with_history(&filtered[offset..], extra, start == 0, end == pixels.len())
+-}
+-
+-fn compress(filtered: &[u8], first: bool, last: bool) -> Piece {
++    let mut cold = deflate::Workspace::new(0);
++    with_history(&filtered[offset..], extra, start == 0, end == pixels.len(), &mut cold)
++}
++
++fn compress(filtered: &[u8], first: bool, last: bool, work: &mut deflate::Workspace) -> Piece {
+     let size = filtered.len();
+     assert!(size <= 268435456);
+@@ -48,7 +49,7 @@
+     let mut stream = Vec::zeroed(if last { capacity } else { capacity + size / 64 + 4096 });
+     let used = if last {
+-        deflate::deflate(filtered, 6, Kernels::Avx512, &mut stream)
++        deflate::deflate(filtered, 6, Kernels::Avx512, &mut stream, work)
+     } else {
+-        deflate::fragment(filtered, 6, Kernels::Avx512, &mut stream)
++        deflate::fragment(filtered, 6, Kernels::Avx512, &mut stream, work)
+     };
+     assert!(used <= stream.len());
+@@ -199,5 +200,5 @@
+     io::stdin().read_exact(&mut gate).unwrap();
+     let start = Instant::now();
+-    let out = team::reference(w, h, c, &input, workers, requested);
++    let out = team::reference(w, h, c, &input, workers, 0);
+     let elapsed = start.elapsed();
+     eprintln!("{} {}", elapsed.as_nanos(), out.len());
+@@ -224,7 +225,7 @@
+ }
+
+-fn with_history(data: &[u8], history: usize, first: bool, last: bool) -> Piece {
++fn with_history(data: &[u8], history: usize, first: bool, last: bool, work: &mut deflate::Workspace) -> Piece {
+     if history == 0 {
+-        return compress(data, first, last);
++        return compress(data, first, last, work);
+     }
+     assert!(!first && history <= 32768 && history <= data.len());
+@@ -233,8 +234,8 @@
+     let skip = 5 + history;
+     let mut stream = Vec::zeroed(skip + (if noisy(&data[history..]) { size + size / 64 + 4096 } else { size - size / 8 }));
+-    let mut used = deflate::seeded(data, history, last, &mut stream);
++    let mut used = deflate::seeded(data, history, last, &mut stream, work);
+     if used > stream.len() {
+         stream = Vec::zeroed(skip + size + size / 64 + 4096);
+-        used = deflate::seeded(data, history, last, &mut stream);
++        used = deflate::seeded(data, history, last, &mut stream, work);
+     }
+     assert!(skip <= used && used <= stream.len());
+--- a/driver/src/team.rt
++++ b/driver/src/team.rt
+@@ -24,4 +24,5 @@
+     margin: usize,
+     policy: usize,
++    mask: usize,
+ }
+
+@@ -92,7 +93,7 @@
+     assert!(size <= 268435456 && size + h as usize <= 268435456);
+     assert!(row.checked_mul(h as usize) == Some(size));
+-    assert!(workers > 0 && workers <= 16 && mode <= 12);
++    assert!(workers > 0 && workers <= 16 && mode <= 15);
+     let n = workers.min(h as usize);
+-    let (history, margin) = settings(row, h as usize, n, mode % 10);
++    let (history, margin) = settings(row, h as usize, n, 0);
+     let mut slots = Vec::new();
+     let mut frames = Vec::new();
+@@ -102,5 +103,5 @@
+         slots.push(Mutex::new(None));
+     }
+-    let team = Team { history, margin, slots, gate: Barrier::new(n), frames, policy: mode };
++    let team = Team { history, margin, slots, gate: Barrier::new(n), frames, policy: 0, mask: mode };
+     serve(&team, w, h, c, 0, size, 0, n, count, Some(file));
+ }
+@@ -134,4 +135,6 @@
+         frame.end = row * (team.margin + 1 + overlap) + end - start;
+     }
++    // Only the leaf worker touches this state, including the caller lane.
++    let mut workspace = deflate::Workspace::new(team.mask);
+     let mut gate = [0u8; 1];
+     team.gate.wait();
+@@ -168,5 +171,5 @@
+             filter_backwards(data, rows, row, c as usize);
+             assert!(data.len() >= row + offset);
+-            super::with_history(&data[row + offset..], history, lane == 0, file.is_some())
++            super::with_history(&data[row + offset..], history, lane == 0, file.is_some(), &mut workspace)
+         };
+         let elapsed = if team.policy >= 10 { work.elapsed().as_nanos() } else { 0 };
