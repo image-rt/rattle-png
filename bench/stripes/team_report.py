@@ -7,7 +7,7 @@ import sys
 
 from measure_team import (
     AFFINITY, BALANCED, BUDGET, GUARDED, HISTORY, INPLACE, KEYS, LANES, MAJORITY, MEMORY,
-    LOOP_BINARIES, CPU_STUDIES, PHOTOS, PLACED, STANDARD, WORKER_BINARIES, binary,
+    LOOP_BINARIES, PROBE_BINARIES, CPU_STUDIES, PHOTOS, PLACED, STANDARD, WORKER_BINARIES, binary,
 )
 
 
@@ -42,6 +42,8 @@ def summarize(rows):
         if ((driver, n) in PLACED or driver == "inplace-handoff-free" or identity in LOOP_BINARIES
                 or identity == "stripes-fixed" or identity.startswith(WORKER_BINARIES)):
             identity = "stripes-majority4"
+        if identity in PROBE_BINARIES:
+            identity = "stripes-stable"
         key = name, identity if identity.startswith("stripes-") else "serial", n
         output = int(r["bytes"]), r["output_sha256"]
         if outputs.setdefault(key, output) != output:
@@ -58,7 +60,7 @@ def summarize(rows):
     if set(inputs) != PHOTOS or rounds != set(range(1, len(rounds) + 1)):
         raise ValueError("expected complete photos and consecutive rounds")
     for mode, drivers in variants.items():
-        goal = 12 if mode == "tuning" else 10
+        goal = 12 if mode in ("tuning", "probes") else 10
         print(f"### {mode} ({len(rounds)} rounds)\n")
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
               f"Bytes | Growth | ≤1% | Both (≥{goal}×) | Max MiB | Worst growth |")

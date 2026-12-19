@@ -87,7 +87,9 @@ ALTERNATING = {"alternating": [
 TUNING = {"tuning": WARM[:2] + [("inplace-alternating", 8)] + [
     ("inplace-stable", n) for n in (7, 8, 9)
 ]}
-CPU_STUDIES = {"tuning": TUNING, "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
+PROBE_BINARIES = ("stripes-stable", "stripes-narrow", "stripes-early", "stripes-word")
+PROBES = {"probes": WARM[:2] + [(name.replace("stripes-", "inplace-"), 8) for name in PROBE_BINARIES]}
+CPU_STUDIES = {"probes": PROBES, "tuning": TUNING, "workspace": WORKSPACE, "reserved": RESERVED, "lean": LEAN,
                "placement": PLACEMENT, "handoff": HANDOFF, "cost": COST, "suffix": SUFFIX,
                "layout": LAYOUT, "index": INDEX, "alternating": ALTERNATING}
 WORKER_BINARIES = ("stripes-workspace", "stripes-reserved", "stripes-direct", "stripes-lean")
@@ -122,7 +124,7 @@ def placement(driver, trial):
 
 
 def command(name):
-    if name in LOOP_BINARIES or name in ("stripes-smallindex", "stripes-alternating", "stripes-stable"):
+    if name in LOOP_BINARIES or name in PROBE_BINARIES or name in ("stripes-smallindex", "stripes-alternating"):
         return name, (PROTOCOLS["handoff"],)
     for protocol, code in PROTOCOLS.items():
         if name.startswith(f"stripes-{protocol}-"):
@@ -222,6 +224,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--probes", action="store_const", const=PROBES, dest="variants",
+                       help="compare DEFLATE match probes with the same stripe prefixes")
     study.add_argument("--tuning", action="store_const", const=TUNING, dest="variants",
                        help="compare one prefix per stripe at seven to nine workers")
     study.add_argument("--alternating", action="store_const", const=ALTERNATING, dest="variants",

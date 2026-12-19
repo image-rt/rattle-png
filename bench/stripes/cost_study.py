@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 from measure_team import (
-    COST, COST_BINARIES, LAYOUT, LAYOUT_BINARIES, SUFFIX, SUFFIX_BINARIES, PHOTOS, order, run,
+    PROBES, PROBE_BINARIES, COST, COST_BINARIES, LAYOUT, LAYOUT_BINARIES, SUFFIX, SUFFIX_BINARIES, PHOTOS, order, run,
 )
 from team_report import pool, read, summarize
 
@@ -54,7 +54,7 @@ def measure(folder, photos, rounds, drivers=DRIVERS, events=EVENTS):
     group_spec = "{" + ",".join(k + ":u" for k in events) + "}"
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "driver", "frames", *events])
-    workers = 8 if drivers == STABLE_DRIVERS else 7
+    workers = 8 if drivers in (STABLE_DRIVERS, PROBE_BINARIES) else 7
     for i in range(rounds):
         for driver in order(drivers, i):
             cmd = ["perf", "stat", "-x", ",", "-o", stats, "-e", group_spec, "--", run.BUILD / driver,
@@ -126,6 +126,7 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--probes", action="store_true", help="compare eight-worker match probes")
     study.add_argument("--tuning", action="store_true", help="compare eight-worker stripe keys")
     study.add_argument("--layout", action="store_true", help="compare planner storage layouts")
     parser.add_argument("--cache", action="store_true", help="count cache events in a separate pass")
@@ -135,6 +136,8 @@ def main():
     if args.rounds < 1:
         parser.error("need positive rounds")
     drivers = LAYOUT_DRIVERS if args.layout else SUFFIX_DRIVERS if args.suffix else DRIVERS
+    if args.probes:
+        drivers = PROBE_BINARIES
     if args.tuning:
         if args.windows:
             parser.error("use team_report.py for the multi-worker tuning study")
@@ -144,7 +147,7 @@ def main():
         if args.cache:
             parser.error("--windows takes timing data")
         matrix = LAYOUT if args.layout else SUFFIX if args.suffix else COST
-        return windows([list(read(path)) for path in args.windows], matrix)
+        return windows([list(read(path)) for path in args.windows], PROBES if args.probes else matrix)
     if args.report:
         return report(read(args.report), drivers, events)
     with tempfile.TemporaryDirectory() as tmp:

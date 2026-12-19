@@ -9,13 +9,14 @@ import sys
 import tempfile
 
 from history_study import images
-from measure_team import INDEX, TUNING, binary, command
+from measure_team import INDEX, PROBE_BINARIES, TUNING, binary, command
 from series import invoke, run
 from team_report import read
 from workspace_study import LONG, SYNTHETIC, batches
 
 VARIANTS = [(command(binary(d))[0], n) for d, n in INDEX["index"][2:]] + [("stripes-alternating", 8)]
 STABLE = [(binary(d), n) for d, n in TUNING["tuning"][2:]]
+PROBES = [(d, 8) for d in PROBE_BINARIES]
 REFERENCE = Path(__file__).resolve().parents[1] / "results/lanes-sizes.csv"
 
 
@@ -73,7 +74,8 @@ def report(rows, reference, variants=VARIANTS):
             raise ValueError("changed frame")
         output = r["output_sha256"], size
         full = driver in ("stripes-packed", "stripes-handoff")
-        key = r["shape"], source, n, "full" if full else driver
+        policy = "stable" if driver in PROBE_BINARIES else driver
+        key = r["shape"], source, n, "full" if full else policy
         if outputs.setdefault(key, output) != output:
             raise ValueError("changed PNG for the same index and stripe count")
         peaks[variant] = max(peaks[variant], peak)
@@ -99,11 +101,13 @@ def report(rows, reference, variants=VARIANTS):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
-    parser.add_argument("--tuning", action="store_true", help="measure the stable stripe keys")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--probes", action="store_true", help="require identical PNGs for all match probes")
+    mode.add_argument("--tuning", action="store_true", help="measure the stable stripe keys")
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
-    variants = STABLE if args.tuning else VARIANTS
+    variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
     if args.report:
         return report(read(args.report), read(str(REFERENCE)), variants)
     if not all((args.photos, args.extra, args.unseen)):
