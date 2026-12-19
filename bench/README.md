@@ -14,6 +14,11 @@ The [DEFLATE experiments](photo/README.md) compare ten single-threaded
 search policies with four existing compression levels. The [results](results/deflate.md)
 include full PNG timings and stress tests for missed matches.
 
+[Adaptive encoding](photo/ADAPTIVE.md) combines match search with automatic
+worker selection. [Results and raw samples](results/adaptive.md) compare the
+original codec, current levels 1 and 6, and parallel encoders at equal
+worker counts.
+
 ## Run from the repository root
 
 Follow the [Rattle build instructions](../README.md#build-and-test) first.

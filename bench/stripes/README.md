@@ -5,6 +5,8 @@ starts and joins its own Rattle threads. The normal library and CLI use the
 verified 16-lane Paeth encoder on one thread. The separate driver here is
 for trusted RGB8 and RGBA8 fixtures, fixed Paeth, compression level 6 and
 1–16 requested threads. It caps the thread count at the number of rows.
+Passing 0 enables automatic worker selection. The [adaptive study](../photo/ADAPTIVE.md)
+adds level 1 and adaptive search to the same framing and worker tree.
 
 [Latency, peak RSS and file sizes](../results/stripes.md) include the
 original codec, scalar Paeth, SIMD and the multi-threaded prototype.

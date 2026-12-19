@@ -149,9 +149,18 @@ interoperability suite. Both commands honor `BAZEL` and otherwise look for
 - [DEFLATE tests](bench/photo/test_photo.py) cover ten experimental
   policies, including match lengths and distances, fallback size limits,
   and repetitive data. [Three mutations](bench/photo/check_proofs.py)
-  exercise the copy and size proofs.
+  exercise the copy and size proofs. The adaptive studies also test
+  [worker selection](bench/photo/test_adaptive_report.py) and
+  [incremental decoding across stripes](bench/stripes/test_adaptive.py).
 
 ## Benchmarks
+
+[Adaptive search and parallel encoding](bench/results/adaptive.md) averaged
+10.26× and 11.42× over v0.1.0 on 24 Kodak photos with three workers.
+In the repeat, adaptive encoding took 1.009 ms versus 1.190 ms for level 1
+at the same worker count, with 2.22% larger PNGs. The [experimental driver](bench/photo/ADAPTIVE.md)
+can select workers automatically. The library and CLI retain their existing
+single-threaded compression levels.
 
 [Single-threaded DEFLATE](bench/results/deflate.md) compares four existing
 compression levels with ten experimental policies. On 24 Kodak photos
@@ -164,7 +173,7 @@ size regressions on repeating rows. All new policies stay in the
 16-lane Paeth filter and an experimental parallel encoder. On 24 Kodak
 photos, SIMD sped up filtering 3.59× and full encoding 1.15× over the
 previous scalar implementation with byte-identical files. Parallel DEFLATE
-remains in the benchmark suite. The library and CLI run on one thread.
+remains in the benchmark suite.
 
 [Earlier runtime experiments](bench/results/runtime.md) compare the original
 codec with verified CRC slicing and a two-threshold Paeth predictor.

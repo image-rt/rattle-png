@@ -6,6 +6,10 @@ the input pixels and Paeth bytes fixed. They use the same Huffman writer,
 zlib checksums and PNG framing as the normal library. There is no worker
 pool and no change to the public compression levels.
 
+The [adaptive follow-up](ADAPTIVE.md) adds an eleventh policy. It combines
+sparse probing and long-match recovery in one pass. Its benchmarks cover
+both serial and parallel encoding.
+
 ## How search works
 
 The [Rattle implementation](src/lib.rt) uses a 16,384-entry table holding
