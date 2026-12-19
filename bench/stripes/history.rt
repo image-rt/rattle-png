@@ -1,0 +1,22 @@
+
+// Appended to the isolated DEFLATE crate. The prefix is a non-final stored
+// block. The stripe driver removes it after checking its length and bytes.
+pub fn seeded(data: &[u8], history: usize, last: bool, out: &mut [u8]) -> usize
+    requires { (history ≤ 32768) × (history ≤ length data.now) }
+    ensures {
+        result ≤ length out.new →
+        (last ≡ true → specs.Deflates data.now (take result out.new))
+        × (last ≡ false → Decodes false (bits (take result out.new)) data.now)
+    }
+{
+    let effort = Effort {
+        keys: (3, residual_key(&data[history..])),
+        short_keys: (0, 0),
+        long: 8,
+        depth: 0,
+        cover: 8,
+    };
+    let mut blocks = Blocks::seeded(history, data, out, 20 * STRETCH, 1024, false, true);
+    planned::search(history, data, &effort, true, &mut blocks);
+    if last { blocks.finish() } else { blocks.finish_open() }
+}

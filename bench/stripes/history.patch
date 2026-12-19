@@ -1,0 +1,122 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see LICENSE.rattle).
+# Modified for rattle-png to start planned search after a stored history block.
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -92,4 +92,40 @@
+             input,
+             from: 0,
++            tokens,
++            count: 0,
++            sink,
++            tables,
++            seen: [0; ALL],
++            marks,
++            apart,
++            is_thorough,
++        }
++    }
++
++    /// Start at a byte boundary after a non-final block of history.
++    pub fn seeded(
++        history: usize,
++        input: &'a [u8],
++        out: &'a mut [u8],
++        capacity: usize,
++        apart: usize,
++        is_thorough: bool,
++        is_wide: bool,
++    ) -> Blocks<'a>
++        requires { history ≤ length input.now }
++        ensures kept { (result.input ≡ input.now) × (result.last ≡ out.new) × (result.capacity ≡ capacity) }
++        ensures start { (result.at ≡ history) × (result.room ≡ capacity) }
++    {
++        let mut tokens = Vec::new();
++        tokens.extend_zeroed(capacity);
++        let (mut sink, tables, marks) = (
++            Sink::new(out, input.len()),
++            Box::new(Tables::new(is_wide)),
++            Marks::new(),
++        );
++        write_stored(input, 0, history, false, &mut sink);
++        Blocks {
++            input,
++            from: history,
+             tokens,
+             count: 0,
+--- a/blocks/proofs/Blocks.antt
++++ b/blocks/proofs/Blocks.antt
+@@ -6,4 +6,6 @@
+ from Rattle.blocks.crate.needs {𝓁} use
+     impl-Blocks-a-finish_open-returns-goal,
++    impl-Blocks-a-seeded-invariant_of-result-goal, impl-Blocks-a-seeded-returns-clause-start-goal,
++    impl-Blocks-a-seeded-write_stored-requires-clause-open-goal,
+     impl-Blocks-a-new-invariant_of-result-goal, impl-Blocks-a-new-returns-clause-start-goal,
+     impl-Blocks-a-push-at-invariant_of-self, impl-Blocks-a-push-invariant_of-self-goal,
+@@ -62,4 +64,18 @@
+       omega)
+
++pub impl-Blocks-a-seeded-write_stored-requires-clause-open :
++    impl-Blocks-a-seeded-write_stored-requires-clause-open-goal
++impl-Blocks-a-seeded-write_stored-requires-clause-open k = rw k.new.ensures.value.1 no_blocks
++
++pub impl-Blocks-a-seeded-invariant_of-result : impl-Blocks-a-seeded-invariant_of-result-goal
++impl-Blocks-a-seeded-invariant_of-result k = record {
++  room = omega;
++  waiting = no_walk k.args.input.now k.args.history omega;
++  written = k.write_stored.ensures.blocks;
++}
++
++pub impl-Blocks-a-seeded-returns-clause-start : impl-Blocks-a-seeded-returns-clause-start-goal
++impl-Blocks-a-seeded-returns-clause-start k = grind (lengths, span-nil)
++
+ pub impl-Blocks-a-new-invariant_of-result : impl-Blocks-a-new-invariant_of-result-goal
+ impl-Blocks-a-new-invariant_of-result known = record {
+--- a/deflate/src/planned.rt
++++ b/deflate/src/planned.rt
+@@ -384,6 +384,9 @@
+ }
+
+-pub(crate) fn search(data: &[u8], effort: &Effort, is_wide: bool, blocks: &mut Blocks) -> usize
+-    requires { specs.Fresh blocks.old data.now }
++pub(crate) fn search(start: usize, data: &[u8], effort: &Effort, is_wide: bool, blocks: &mut Blocks) -> usize
++    requires {
++        (blocks.old.input ≡ data.now) × (blocks.old.at ≡ start)
++        × (start ≤ length data.now) × (2 * types.STRETCH ≤ blocks.old.capacity)
++    }
+     ensures { specs.Passed blocks.old blocks.new (length data.now) result }
+ {
+@@ -403,6 +406,6 @@
+     // The window of a part near an end of the input. A rare byte stands for those before the start.
+     let mut copy = vec![0xf7; WINDOW];
+-    let (copy, mut counts) = (copy.as_mut_slice(), Counts::new(data));
+-    let (mut from, mut at, mut is_dear) = (0, 0, true);
++    let (copy, mut counts) = (copy.as_mut_slice(), Counts::new(&data[start..]));
++    let (mut from, mut at, mut is_dear) = (start, start, true);
+     'parts: while from < data.len() {
+         let left = data.len() - from;
+@@ -423,6 +426,6 @@
+         };
+         let was_dear = is_dear;
+-        if from % (4 * PART) == 2 * PART {
+-            is_dear = from % (64 * PART) == 2 * PART && counts.doubt() || counts.are_dear(was_dear);
++        if (from - start) % (4 * PART) == 2 * PART {
++            is_dear = (from - start) % (64 * PART) == 2 * PART && counts.doubt() || counts.are_dear(was_dear);
+         }
+         // Links run ahead only in a wide plan, which has no short ones.
+--- a/deflate/proofs/Invariants.antt
++++ b/deflate/proofs/Invariants.antt
+@@ -231,5 +231,5 @@
+ abbrev pub planned-search : given.planned-search-given
+ planned-search = record {
+-  parts = λ now. Passed now.args.blocks.old now.blocks.old now.from now.at;
++  parts = λ now. Passed now.args.blocks.old now.blocks.old now.from now.at × (now.start ≤ now.from);
+   parts-measure = λ now. length now.data - now.from;
+   stretches = λ now. Passed now.args.blocks.old now.blocks.old now.from now.at;
+--- a/deflate/src/lib.rt
++++ b/deflate/src/lib.rt
+@@ -114,4 +114,4 @@
+         },
+     };
+-    planned::search(data, &effort, is_wide, blocks)
++    planned::search(0, data, &effort, is_wide, blocks)
+ }
