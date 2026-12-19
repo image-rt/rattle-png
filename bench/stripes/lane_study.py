@@ -57,6 +57,8 @@ def sizes(folder, args, writer):
             png = invoke("stripes-lanes", dims, 7, path, 1, code, inplace=True)[0][0]
             if png != run.invoke("stripes-lanes", "encode", dims, 7, path, code)[0]:
                 raise ValueError("different serial and parallel results")
+            if args.guarded and png != invoke("stripes-guarded", dims, 7, path, 1, code, inplace=True)[0][0]:
+                raise ValueError("noise check changed the emitted bytes")
             if code == 0 and png != run.invoke("stripes-majority", "encode", dims, 7, path, 4096)[0]:
                 raise ValueError("changed fixed output")
             encoded.write_bytes(png)
@@ -92,7 +94,7 @@ def noise(folder, rounds, writer, guarded):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("study", choices=["trace", "sizes", "noise"])
-    parser.add_argument("--guarded", action="store_true", help="also time the noise guard")
+    parser.add_argument("--guarded", action="store_true", help="include the guarded driver in noise or size checks")
     parser.add_argument("--photos", type=Path)
     parser.add_argument("--extra", type=Path)
     parser.add_argument("--unseen", type=Path)
