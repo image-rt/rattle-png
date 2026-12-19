@@ -5,7 +5,9 @@ import shutil
 import subprocess
 import tempfile
 
-POLICIES = ("literals", "sampled", "sparse", "plain", "dense", "quick", "phased", "seeded", "stride")
+INITIAL = ("literals", "sampled", "sparse", "plain", "dense", "quick", "phased", "seeded", "stride")
+
+POLICIES = INITIAL + ("carry",)
 
 ROOT = Path(__file__).resolve().parents[2]
 RATTLE = ROOT.parent / "rattle"

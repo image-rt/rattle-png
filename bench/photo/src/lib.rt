@@ -31,6 +31,7 @@ pub enum Policy {
     Phased,
     Seeded,
     Stride,
+    Carry,
 }
 
 pub fn deflate(data: &[u8], out: &mut [u8], policy: Policy) -> usize
@@ -44,8 +45,9 @@ pub fn deflate(data: &[u8], out: &mut [u8], policy: Policy) -> usize
         Policy::Plain => literals(data, out, usize::MAX),
         Policy::Dense => pairs(data, out, false, usize::MAX, false),
         Policy::Quick => pairs(data, out, true, usize::MAX, false),
-        Policy::Phased => phased(data, out, false),
-        Policy::Seeded => phased(data, out, true),
+        Policy::Phased => phased(data, out, false, false),
+        Policy::Seeded => phased(data, out, true, false),
+        Policy::Carry => phased(data, out, true, true),
         Policy::Stride => pairs(data, out, true, usize::MAX, true),
     };
     if size <= data.len() + 5 * (data.len() / 65535 + 1) {
@@ -111,17 +113,21 @@ fn pairs(data: &[u8], out: &mut [u8], sparse: bool, apart: usize, tail: bool) ->
 /// Keep two adjacent keys per group to catch odd scanline offsets. Look at
 /// every position for a short time after a hit, then return to long steps.
 #[inline(always)]
-fn phased(data: &[u8], out: &mut [u8], tail: bool) -> usize
+fn phased(data: &[u8], out: &mut [u8], tail: bool, carry: bool) -> usize
     ensures { result ≤ length out.new → Deflates data.now (take result out.new) }
 {
     let mut heads = Vec::zeroed(16384);
     let mut blocks = Blocks::new(data, out, 32768, usize::MAX, false, false);
-    let (mut at, mut dense) = (0, 0usize);
+    let (mut at, mut dense, mut last) = (0, 0usize, 0usize);
     'ranges: while data.len() - at >= 9 {
         let stop = at + (data.len() - at - 8).min(1024);
         blocks.reserve(at, 1028);
         'steps: while at < stop {
-            let first = probe(data, at, &mut heads, true);
+            let candidate = probe(data, at, &mut heads, true);
+            // A 258-byte copy shifts the sampling phase. Retry its distance
+            // once, unless a run can already use the shortest distance.
+            let first = if carry && last > 0 && candidate != 1 { last } else { candidate };
+            last = 0;
             let second = probe(data, at + 1, &mut heads, true);
             let skip = (first > 32768) as usize;
             let distance = if skip == 0 { first } else { second };
@@ -138,6 +144,9 @@ fn phased(data: &[u8], out: &mut [u8], tail: bool) -> usize
                     // continue at distance 1 instead of the previous length.
                     if tail && data.len() - at >= 8 {
                         probe(data, at - 1, &mut heads, true);
+                    }
+                    if carry && len == 258 {
+                        last = distance;
                     }
                     dense = if tail { 40 } else { 12 };
                     continue;
