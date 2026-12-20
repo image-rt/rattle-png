@@ -152,8 +152,17 @@ def windows(sweeps, study=COST):
     if show_control:
         print("control", end=" ")
     print("driver metric faster median_change min_change max_change")
-    for metric in ("ns", "cpu_ns", "p95_ns"):
+    summaries = ("ns", "cpu_ns", "p95_ns")
+    if study in (STEAL, STEAL_SMT):
+        summaries += ("all_mean_ns", "p99_ns")
+    for metric in summaries:
         def costs(driver):
+            if metric in ("all_mean_ns", "p99_ns"):
+                values = []
+                for i in range(total):
+                    calls = sorted(x for group in samples["ns", i, driver].values() for x in group)
+                    values.append(mean(calls) if metric == "all_mean_ns" else calls[(99*len(calls)-1)//100])
+                return values
             if metric == "p95_ns":
                 return [p95(x for group in samples["ns", i, driver].values() for x in group)
                         for i in range(total)]

@@ -75,6 +75,11 @@ class Steal(ShiftOutput):
                 windows([rows], study)
                 self.assertIn("inplace-plain8 inplace-scan p95_wait 0", out.getvalue())
                 self.assertIn("inplace-collect inplace-assist ns 0", out.getvalue())
+                skew = [dict(r, ns=200_000) if r["driver"] == "inplace-plain8" and r["position"] == 1
+                        else r for r in rows]
+                windows([skew], study)
+                self.assertIn("inplace-plain8 inplace-assist all_mean_ns 1 -4.00%", out.getvalue())
+                self.assertIn("inplace-plain8 inplace-assist p99_ns 1 -50.00%", out.getvalue())
                 with self.assertRaisesRegex(ValueError, "changed output"):
                     summarize([dict(r, output_sha256="wrong") if r["driver"] == "inplace-scan" else r
                                for r in rows])
