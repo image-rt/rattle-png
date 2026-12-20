@@ -1,0 +1,49 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -316,19 +316,23 @@
+     (here >> 32) + ((next >> 32) << 32)
+ }
+
+-/// Slot k holds prices at k-1 and k. For a match of length 3..255
++/// Slot k holds prices at k-1 and k. For a match of length 3..8
+ /// both have already been computed, or are in the zero padding.
+ /// On a miss, the sentinel loses to the literal even with stale prices.
+ #[inline(always)]
+-fn paired(byte: u8, i: usize, end: usize, rest: u64, prices: &[u64], costs: &mut [u64], pairs: &mut [u64; 256]) -> u64
++fn paired(byte: u8, i: usize, end: usize, rest: u64, prices: &[u64], costs: &mut [u64], pairs: &mut [u64; 8]) -> u64
+     requires prices { (1 ≤ i) × (i ≤ 8) × (types.prices-PRICES ≤ length prices.now) }
+-    requires costs { i < length costs.old }
++    requires costs { i + 255 < length costs.old }
+     requires place { (8 ≤ end) × (end ≤ types.links-PART) }
+ {
+     let step = costs[i];
+     let pos = end - 8 + i - 1;
+     let len = (step & 0xff) as usize;
+-    let pair = pairs[(pos + len) % 256];
++    let pair = if len <= 8 {
++        pairs[(pos + len) % 8]
++    } else {
++        packed(costs[len + i - 1], costs[len + i])
++    };
+     let less = prices[SHORTER + len].wrapping_add(pair << 32);
+     let all = pair & HIGH;
+     let best = step.wrapping_add(if less.cast_signed() < all.cast_signed() {
+@@ -338,7 +342,7 @@
+     });
+     let best = least(best, rest.wrapping_add(prices[byte as usize]));
+     costs[i] = best;
+-    pairs[(pos + 1) % 256] = packed(best, rest);
++    pairs[(pos + 1) % 8] = packed(best, rest);
+     best & HIGH
+ }
+
+@@ -373,7 +377,7 @@
+     // With no cover markers, every group can be settled in order.
+     // PART is divisible by the group width, including the final group.
+     if plain {
+-        let mut pairs = [0u64; 256];
++        let mut pairs = [0u64; 8];
+         let (mut groups, mut rest) = (PART / 8, 0);
+         'plain: while groups > 0 {
+             let end = groups * 8;

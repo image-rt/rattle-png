@@ -1,0 +1,73 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/wide_plan.rt
++++ b/deflate/src/wide_plan.rt
+@@ -307,6 +307,41 @@
+     best & HIGH
+ }
+
++/// The low lane is the price for the shorter match's suffix.
++#[inline(always)]
++fn packed(here: u64, next: u64) -> u64
++    ensures left { result % 4294967296 ≡ here / 4294967296 }
++    ensures right { result / 4294967296 ≡ next / 4294967296 }
++{
++    (here >> 32) + ((next >> 32) << 32)
++}
++
++/// Slot k holds prices at k-1 and k. For a match of length 3..255
++/// both have already been computed, or are in the zero padding.
++/// On a miss, the sentinel loses to the literal even with stale prices.
++#[inline(always)]
++fn paired(byte: u8, i: usize, end: usize, rest: u64, prices: &[u64], costs: &mut [u64], pairs: &mut [u64; 256]) -> u64
++    requires prices { (1 ≤ i) × (i ≤ 8) × (types.prices-PRICES ≤ length prices.now) }
++    requires costs { i < length costs.old }
++    requires place { (8 ≤ end) × (end ≤ types.links-PART) }
++{
++    let step = costs[i];
++    let pos = end - 8 + i - 1;
++    let len = (step & 0xff) as usize;
++    let pair = pairs[(pos + len) % 256];
++    let less = prices[SHORTER + len].wrapping_add(pair << 32);
++    let all = pair & HIGH;
++    let best = step.wrapping_add(if less.cast_signed() < all.cast_signed() {
++        less
++    } else {
++        all
++    });
++    let best = least(best, rest.wrapping_add(prices[byte as usize]));
++    costs[i] = best;
++    pairs[(pos + 1) % 256] = packed(best, rest);
++    best & HIGH
++}
++
+ /// Whether the step has the bit `COVERS`.
+ #[inline(always)]
+ fn covers(step: u64) -> bool {
+@@ -338,18 +373,19 @@
+     // With no cover markers, every group can be settled in order.
+     // PART is divisible by the group width, including the final group.
+     if plain {
++        let mut pairs = [0u64; 256];
+         let (mut groups, mut rest) = (PART / 8, 0);
+         'plain: while groups > 0 {
+             let end = groups * 8;
+             let (prices, costs) = table.split_at_mut(STEPS + end - 9);
+-            rest = settle(window[HERE + end - 1], 8, rest, prices, costs);
+-            rest = settle(window[HERE + end - 2], 7, rest, prices, costs);
+-            rest = settle(window[HERE + end - 3], 6, rest, prices, costs);
+-            rest = settle(window[HERE + end - 4], 5, rest, prices, costs);
+-            rest = settle(window[HERE + end - 5], 4, rest, prices, costs);
+-            rest = settle(window[HERE + end - 6], 3, rest, prices, costs);
+-            rest = settle(window[HERE + end - 7], 2, rest, prices, costs);
+-            rest = settle(window[HERE + end - 8], 1, rest, prices, costs);
++            rest = paired(window[HERE + end - 1], 8, end, rest, prices, costs, &mut pairs);
++            rest = paired(window[HERE + end - 2], 7, end, rest, prices, costs, &mut pairs);
++            rest = paired(window[HERE + end - 3], 6, end, rest, prices, costs, &mut pairs);
++            rest = paired(window[HERE + end - 4], 5, end, rest, prices, costs, &mut pairs);
++            rest = paired(window[HERE + end - 5], 4, end, rest, prices, costs, &mut pairs);
++            rest = paired(window[HERE + end - 6], 3, end, rest, prices, costs, &mut pairs);
++            rest = paired(window[HERE + end - 7], 2, end, rest, prices, costs, &mut pairs);
++            rest = paired(window[HERE + end - 8], 1, end, rest, prices, costs, &mut pairs);
+             groups -= 1;
+         }
+         return;

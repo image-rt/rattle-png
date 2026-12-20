@@ -131,7 +131,17 @@ def check_writes(folder, bazel, flags):
 
 def check_loop_bound(folder, bazel, flags, mode, *, deferred=False):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode in ("adjacent", "prepend"):
+    if mode in ("packed", "paired"):
+        path = folder / "deflate/src/wide_plan.rt"
+        if mode == "packed":
+            marker, replacement = "(here >> 32)", "(here >> 31)"
+            function = "wide_plan-packed"
+            message = "Rejected leaking a token bit into the shorter suffix price"
+        else:
+            marker, replacement = "(8 ≤ end) ×", "(7 ≤ end) ×"
+            function = "wide_plan-paired"
+            message = "Rejected a suffix group starting before the part"
+    elif mode in ("adjacent", "prepend"):
         path = folder / "deflate/src/wide_plan.rt"
         if mode == "adjacent":
             marker, replacement = "(2 ≤ i) × (i ≤ 8)", "(1 ≤ i) × (i ≤ 8)"
@@ -434,6 +444,8 @@ def main():
     mode.add_argument("--layout", choices=("shared", "fused", "packed", "smallindex", "alternating",
                                             "stable", "fixed3", "fixed4", "fixed5"),
                       help="vary planner storage, hash widths and stripe prefix lengths")
+    mode.add_argument("--reuse", choices=("ring256", "ring8"),
+                      help="cache adjacent suffix prices in a circular buffer on Plain 8")
     mode.add_argument("--adjacent", choices=("staged", "expanded"),
                       help="stage both match prices or expand the scalar recurrence on Plain 8")
     mode.add_argument("--settle", choices=("roll8", "plain4", "plain8"),
@@ -488,7 +500,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        if args.adjacent:
+        if args.adjacent or args.reuse:
             args.settle = "plain8"
         if args.settle or args.reach:
             args.writes = "singlewrite"
@@ -646,6 +658,12 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{patch}.patch"], check=True)
             binary = "stripes-" + args.settle
+        if args.reuse:
+            patches = ("ring256", "ring8") if args.reuse == "ring8" else ("ring256",)
+            for patch in patches:
+                subprocess.run(["git", "apply", "--directory", folder,
+                                HERE / "layout" / f"{patch}.patch"], check=True)
+            binary = "stripes-" + args.reuse
         if args.adjacent:
             patches = ("staged", "expanded") if args.adjacent == "expanded" else ("staged",)
             for patch in patches:
@@ -700,6 +718,9 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.reuse:
+                for change in ("packed", "paired"):
+                    check_loop_bound(folder, bazel, flags, change)
             if args.adjacent:
                 for change in ("adjacent", "prepend"):
                     check_loop_bound(folder, bazel, flags, change)
