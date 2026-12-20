@@ -159,12 +159,19 @@ REUSE_DRIVERS = ("stripes-singlewrite", "stripes-plain8", "stripes-ring256", "st
 REUSE = {"reuse": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in REUSE_DRIVERS
 ]}
+STEAL_CODES = {"stripes-collect": 2, "stripes-assist": 102, "stripes-scan": 202}
+STEAL_DRIVERS = ("stripes-plain8", *STEAL_CODES)
+STEAL = {"steal": WARM[:2] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in STEAL_DRIVERS
+]}
+STEAL_SMT = {"steal-smt": STEAL["steal"]}
 SHIFT_IDENTICAL = frozenset((*EMISSION_DRIVERS, *COMBINED_DRIVERS, *CARRY_DRIVERS, *TOKEN_DRIVERS,
-                             *WRITE_DRIVERS, *REACH_DRIVERS, *SETTLE_DRIVERS, *ADJACENT_DRIVERS, *REUSE_DRIVERS))
+                             *WRITE_DRIVERS, *REACH_DRIVERS, *SETTLE_DRIVERS, *ADJACENT_DRIVERS, *REUSE_DRIVERS, *STEAL_DRIVERS))
 SHIFT_GROUPS = (SHORTEN_DRIVERS, RECOVERY_DRIVERS, EMISSION_DRIVERS, COMBINED_DRIVERS, CARRY_DRIVERS,
-                TOKEN_DRIVERS, WRITE_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS, REUSE_DRIVERS)
+                TOKEN_DRIVERS, WRITE_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS, REUSE_DRIVERS, STEAL_DRIVERS)
 SHIFT_BUILDS = frozenset(name for group in SHIFT_GROUPS for name in group)
-CPU_STUDIES = {"siblings": SIBLINGS, "reuse": REUSE, "adjacent": ADJACENT, "settle": SETTLE, "reach": REACH, "writes": WRITES, "tokens": TOKENS, "carry": CARRY,
+CPU_STUDIES = {"steal": STEAL, "steal-smt": STEAL_SMT,
+               "siblings": SIBLINGS, "reuse": REUSE, "adjacent": ADJACENT, "settle": SETTLE, "reach": REACH, "writes": WRITES, "tokens": TOKENS, "carry": CARRY,
                "combined": COMBINED, "emission": EMISSION,
                "recovery": RECOVERY, "shortening": SHORTENING, "pools": POOLS, "dispatch": DISPATCH,
                "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
@@ -226,6 +233,8 @@ def placement(driver, trial):
 
 
 def command(name):
+    if name in STEAL_CODES:
+        return "stripes-steal", (STEAL_CODES[name],)
     if name in SIBLING_MASKS:
         name = "stripes-plain8"
     if name in POOL_WIDTHS:
@@ -290,10 +299,12 @@ def prepare(folder, photos, variants):
 
 
 def assignment(variants, driver, trial, offset=0):
-    if variants is SIBLINGS:
+    if variants is SIBLINGS or variants is STEAL_SMT:
         if driver.startswith("series-"):
             # Keep both warm serial controls on CPUs 0-15.
             return (frozenset(range(16)),)
+        if variants is STEAL_SMT:
+            return placement("inplace-plain8-smt2", trial + offset)
         return placement(driver, trial + offset)
     if offset:
         raise ValueError("CPU set offsets require the sibling study")
@@ -348,6 +359,10 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--steal", action="store_const", const=STEAL, dest="variants",
+                       help="compare pending stripe takeover under four-core sets")
+    study.add_argument("--steal-smt", action="store_const", const=STEAL_SMT, dest="variants",
+                       help="compare the same policies with SMT on core pairs")
     study.add_argument("--siblings", action="store_const", const=SIBLINGS, dest="variants",
                        help="vary Plain 8 CPU set width and SMT eligibility")
     study.add_argument("--reuse", action="store_const", const=REUSE, dest="variants",
@@ -433,12 +448,12 @@ def main():
     allowed = os.sched_getaffinity(0)
     if args.waits and not mode_uses_cpu(args.variants):
         parser.error("--waits requires a study with CPU timing")
-    pinned = (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY, TOKENS, WRITES, REACH, SETTLE, ADJACENT, REUSE)
+    pinned = (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY, TOKENS, WRITES, REACH, SETTLE, ADJACENT, REUSE, STEAL)
     if args.variants in pinned and allowed != set(range(16)):
         parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
-    if args.sibling_offset and args.variants is not SIBLINGS:
-        parser.error("--sibling-offset requires --siblings")
-    if args.variants is SIBLINGS:
+    if args.sibling_offset and args.variants not in (SIBLINGS, STEAL_SMT):
+        parser.error("--sibling-offset requires --siblings or --steal-smt")
+    if args.variants in (SIBLINGS, STEAL_SMT):
         try:
             check_siblings(allowed)
         except (ValueError, OSError) as error:

@@ -16,7 +16,7 @@ from measure_team import (
     CARRY, CARRY_DRIVERS, COMBINED, COMBINED_DRIVERS, COST, COST_BINARIES, DISPATCH, EMISSION, EMISSION_DRIVERS,
     LAYOUT, LAYOUT_BINARIES, PHOTOS, POOLS, PROBES, PROBE_BINARIES,
     RECOVERY, RECOVERY_DRIVERS, SHIFT_GROUPS, SHIFTS, SHORTEN_DRIVERS, SHORTENING,
-    SIBLINGS, REUSE, REUSE_DRIVERS, ADJACENT, ADJACENT_DRIVERS, SETTLE, SETTLE_DRIVERS, REACH, REACH_DRIVERS,
+    STEAL, STEAL_SMT, SIBLINGS, REUSE, REUSE_DRIVERS, ADJACENT, ADJACENT_DRIVERS, SETTLE, SETTLE_DRIVERS, REACH, REACH_DRIVERS,
     WRITES, WRITE_DRIVERS, SUFFIX, SUFFIX_BINARIES, TOKEN_DRIVERS, TOKENS, command, order, run,
 )
 from team_report import p95, pool, read, summarize
@@ -115,7 +115,7 @@ def windows(sweeps, study=COST):
     # Validate images, output hashes, order, warmup and coverage across files.
     with redirect_stdout(StringIO()):
         summarize(rows)
-    track_wait = study == SIBLINGS and "max_wait_ns" in rows[0]
+    track_wait = study in (SIBLINGS, STEAL, STEAL_SMT) and "max_wait_ns" in rows[0]
     metrics = ("ns", "cpu_ns", "max_wait_ns") if track_wait else ("ns", "cpu_ns")
     for r in rows:
         if int(r["position"]):
@@ -128,7 +128,7 @@ def windows(sweeps, study=COST):
     if study == SIBLINGS:
         pair, smt4, smt2 = drivers[3:]
         comparisons.extend([(pair, smt2), (smt4, smt2)])
-    if study in (ADJACENT, REUSE):
+    if study in (ADJACENT, REUSE, STEAL, STEAL_SMT):
         plain, first, second = drivers[3:]
         comparisons.extend([(plain, first), (plain, second), (first, second)])
     if study in (REACH, SETTLE):
@@ -148,7 +148,7 @@ def windows(sweeps, study=COST):
         comparisons.extend([(grouped, grouped_fast), (minimum, minimum_fast),
                             (fast, grouped_fast), (grouped, minimum),
                             (grouped_fast, minimum_fast), (fast, minimum_fast)])
-    show_control = study in (COMBINED, TOKENS, WRITES, REACH, SETTLE, ADJACENT, REUSE, SIBLINGS)
+    show_control = study in (COMBINED, TOKENS, WRITES, REACH, SETTLE, ADJACENT, REUSE, SIBLINGS, STEAL, STEAL_SMT)
     if show_control:
         print("control", end=" ")
     print("driver metric faster median_change min_change max_change")
@@ -184,6 +184,8 @@ def main():
     mode.add_argument("--report")
     mode.add_argument("--windows", nargs="+", help="analyze measured Kodak sweeps by rotation")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--steal", action="store_true", help="compare pending stripe takeover")
+    study.add_argument("--steal-smt", action="store_true", help="compare takeover on SMT pairs")
     study.add_argument("--siblings", action="store_true", help="compare SMT placements by rotation")
     study.add_argument("--reuse", action="store_true", help="compare suffix price buffers")
     study.add_argument("--adjacent", action="store_true", help="compare adjacent suffix calculations")
@@ -233,6 +235,8 @@ def main():
         drivers = RECOVERY_DRIVERS
     if args.shortening:
         drivers = SHORTEN_DRIVERS
+    if (args.steal or args.steal_smt) and not args.windows:
+        parser.error("takeover comparisons require --windows")
     if args.siblings and not args.windows:
         parser.error("--siblings requires --windows")
     if args.pools and not args.windows:
@@ -280,6 +284,8 @@ def main():
             matrix = SHORTENING
         if args.pools:
             matrix = POOLS
+        if args.steal or args.steal_smt:
+            matrix = STEAL if args.steal else STEAL_SMT
         if args.siblings:
             matrix = SIBLINGS
         return windows([list(read(path)) for path in args.windows], matrix)
