@@ -1550,3 +1550,45 @@ done
 python3 bench/stripes/team_report.py .work/siblings-84*.csv
 python3 bench/stripes/cost_study.py --siblings --windows .work/siblings-84*.csv
 ```
+
+## Taking over unstarted stripes
+
+The [takeover experiment](../results/steal.md) keeps the eight
+Plain 8 stripe boundaries, workspaces and history choices tied to
+the image. Its [driver patch](lanes/steal.patch) changes who may
+run an unstarted stripe. The caller gathers results in image order.
+
+The last two digits of the mode select the original shift and
+optional trace. Mode 2 collects in order, 102 allows a caller scan
+and 202 lets all workers scan. Mode 302 makes the caller do all
+work for differential tests. Adding 10 enables a separate trace
+with the logical worker ID after each stripe's duration and lag.
+Timing sweeps use the uninstrumented modes.
+
+Use the same inputs and serial controls as above. The optional
+`--check-proof` build flag runs the target mutation and inherited
+negative checks. The standalone model checks the mutex protocol
+under the assumptions described in the report.
+
+```sh
+python3 bench/stripes/build.py --settle plain8
+python3 bench/stripes/build.py --steal
+uv run bench/stripes/lanes/steal.py
+python3 bench/stripes/test_steal.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/index_study.py --steal "${inputs[@]}" > .work/steal-sizes.csv
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --steal "${inputs[@]}"
+for seed in 8450 8460 8461 8451 8452 8462 8463 8453 8454 8464; do
+    if (( seed < 8460 )); then
+        cpus=0-15
+        mode=--steal
+    else
+        cpus=0-31
+        mode=--steal-smt
+    fi
+    taskset -c "$cpus" python3 bench/stripes/measure_team.py "$mode" --waits \
+        --rounds 24 --seed "$seed" --photos /path/to/kodak --output ".work/steal-$seed.csv"
+done
+taskset -c 0-31 python3 bench/stripes/steal_study.py --photos /path/to/kodak > .work/steal-owners.csv
+taskset -c 0-1 python3 bench/stripes/steal_study.py --limited --photos /path/to/kodak > .work/steal-limited.csv
+```

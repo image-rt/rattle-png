@@ -373,6 +373,13 @@ over warmed v0.1.0 was **12.16× by per-photo medians** and
 **8.60× by the mean of all calls**. Four-core sets with SMT
 had the lowest P99. All four placements peaked at 7,632 KiB.
 
+[Letting the caller take unstarted stripes](bench/results/steal.md)
+reduced the all-call mean in 15 of 20 rotations against fixed
+Plain 8. With SMT pairs, the mean fell 4.91% to **1.118 ms**
+and P99 fell 11.60%. Peak RSS rose 5.08%. Across those 120 rounds
+the all-call speedup over v0.1.0 was 10.83×. The separate four-core
+study reached 8.86× by the same measure.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
