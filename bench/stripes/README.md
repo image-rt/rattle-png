@@ -1466,3 +1466,50 @@ taskset -c 0-15 python3 bench/stripes/cost_study.py --adjacent --rounds 8 \
 taskset -c 0-15 python3 bench/stripes/cost_study.py --adjacent --memory-ops --rounds 8 \
     --photos /path/to/kodak > .work/adjacent-ops.csv
 ```
+
+## Caching adjacent suffix prices
+
+[Ring 256](layout/ring256.patch) stores two 32-bit suffix prices
+per slot. [Ring 8](layout/ring8.patch) reduces the array to 64
+bytes and recovers both prices from the original table for longer
+matches. Both retain Plain 8's cover handling, original full token
+words and descending evaluation order.
+
+The [Z3 checks](suffix/ring.py) cover the last writer, zero padding,
+price lanes and missing matches under the same bounds as the
+[adjacent model](suffix/adjacent.py). Rattle checks the array bounds
+and the two prices returned by `packed`. The new negative checks
+change the bit shift and weaken the minimum group start.
+
+The optional [entry trace](suffix/lengths.py) needs GDB with Python
+support. It checks the executable digest before reading register
+arguments and layout offsets. For another build, inspect
+`deflate::wide_plan::add_up` and confirm the ABI and table layout
+before adapting the probe. The archived x86-64 build takes the
+table pointer in RDX, the plain flag in R8B and starts the steps
+at word 1319. Keep this untimed pass separate from the benchmarks.
+
+Use the same serial controls and image sets as above.
+
+```sh
+uv run bench/stripes/suffix/ring.py
+python3 bench/stripes/build.py --writes singlewrite
+python3 bench/stripes/build.py --settle plain8
+python3 bench/stripes/build.py --reuse ring256
+python3 bench/stripes/build.py --reuse ring8 --check-proof
+python3 bench/stripes/test_reuse.py
+python3 bench/stripes/suffix/lengths.py --photos /path/to/kodak > .work/reuse-lengths.csv
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --reuse "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --reuse "${inputs[@]}" > .work/reuse-sizes.csv
+taskset -c 5 python3 bench/stripes/reach_study.py --reuse > .work/reuse-runs.csv
+taskset -c 0-15 python3 bench/stripes/branch_study.py --reuse --photos /path/to/kodak > .work/reuse-profile.csv
+for seed in 8400 8401 8402 8403 8410 8411; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --reuse --waits --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/reuse-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --reuse --rounds 8 \
+    --photos /path/to/kodak > .work/reuse-hw.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --reuse --memory-ops --rounds 8 \
+    --photos /path/to/kodak > .work/reuse-ops.csv
+```
