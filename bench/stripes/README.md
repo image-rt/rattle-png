@@ -1628,3 +1628,38 @@ for seed in 8470 8480 8481 8471 8472 8482; do
 done
 taskset -c 0-31 python3 bench/stripes/grain_study.py --photos /path/to/kodak > .work/grain-owners.csv
 ```
+
+## Batching zero runs in DEFLATE
+
+The [zero-run study](../results/blank.md) keeps the eight-stripe
+Assist schedule in mode 102. Blank tests for a run of 64 zero
+words. Look samples a future word before retrying a failed probe.
+Both builds use the same [SIMD update](layout/blank.patch).
+Pass `--check-proof` to the build to include the negative probe
+bound check and inherited mutations. The independent model checks
+the guard and the predecessor indices, including wraparound.
+
+The timing script generates eight RGBA frames and loads 24 Kodak
+photos. It requires the Plain 8 reference, Rust png and the CPU
+0–15 layout used in the takeover study. Run from the repository
+root with Bash.
+
+```sh
+python3 bench/stripes/build.py --settle plain8
+python3 bench/stripes/build.py --steal
+python3 bench/stripes/build.py --blank
+python3 bench/stripes/build.py --look
+uv run bench/stripes/layout/blank.py
+python3 bench/stripes/test_blank.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+for mode in blank look; do
+    taskset -c 0-15 python3 bench/stripes/index_study.py "--$mode" "${inputs[@]}" > ".work/$mode-sizes.csv"
+    taskset -c 0-15 python3 bench/stripes/shortening_study.py "--$mode" "${inputs[@]}"
+done
+for seed in 8490 8491 8492 8493 8500 8501 8502 8503; do
+    flags=()
+    if (( seed >= 8500 )); then flags=(--look); fi
+    taskset -c 0-15 python3 bench/stripes/blank_study.py "${flags[@]}" \
+        --photos /path/to/kodak --rounds 24 --seed "$seed" > ".work/links-$seed.csv"
+done
+```

@@ -387,6 +387,12 @@ Eight-stripe Assist still won **all 12 rotations** against both
 sixteen-stripe schedules on mean latency and kept all 52 originals
 within the 1% size limit. Sixteen stripes passed on 46 of 52.
 
+[Batching 64 DEFLATE links on zero runs](bench/results/blank.md)
+reduced mean latency by **27.93%** and CPU time by **24.25%**
+on five synthetic RGBA graphics with Look. All 16 paired windows
+favored Look on both measures. Mean latency rose 0.61% on Kodak
+photos and 7.73% on random noise. The PNG bytes stayed identical.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
