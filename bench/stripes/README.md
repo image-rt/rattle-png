@@ -1410,3 +1410,59 @@ taskset -c 0-15 python3 bench/stripes/cost_study.py --settle --rounds 8 \
 taskset -c 0-15 python3 bench/stripes/cost_study.py --settle --memory-ops --rounds 8 \
     --photos /path/to/kodak > .work/settle-ops.csv
 ```
+
+## Adjacent suffixes in the fused table
+
+These two builds modify the ordinary loop of Plain 8. Both keep
+the original four-step fallback for parts with cover markers.
+Each iteration processes four adjacent pairs from right to left.
+The previous [paired suffix experiment](../results/suffix.md)
+used separate arrays for prices and steps. Here each 64-bit word
+holds a price above a token tag.
+
+* [Staged](layout/staged.patch) computes both match candidates
+  before committing either winner. The left literal still depends
+  on the winning word to its right.
+* [Expanded](layout/expanded.patch) compares the left match with
+  a literal followed by the right match, then with two literals
+  followed by the incoming suffix. Both winners now use the
+  incoming price directly.
+
+For a pair starting at `j`, the left match reads `j + len` and
+`j + len - 1`. The only lengths that could observe a change at
+`j + 1` are 1 and 2. A missing match has a zero low byte and
+ordinary matches have length at least 3. Rattle checks the
+candidate and pair accesses and proves that prepending retains
+the first token's tag. Negative checks weaken the pair bound and
+leave the next tag in the sum.
+
+The [Z3 model](suffix/adjacent.py) compares complete packed words.
+It includes signed shortening adjustments, wrapping addition, the
+alias cases and bounds for ordinary and missing matches. Five
+counterexamples exercise illegal lengths, missing headroom and
+two tag mistakes. This model uses the price layout and input
+bounds described in the study. It runs independently of Rattle.
+
+With the same serial controls and image sets as above, run
+
+```sh
+uv run bench/stripes/suffix/adjacent.py
+python3 bench/stripes/build.py --writes singlewrite
+python3 bench/stripes/build.py --settle plain8
+python3 bench/stripes/build.py --adjacent staged
+python3 bench/stripes/build.py --adjacent expanded --check-proof
+python3 bench/stripes/test_adjacent.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --adjacent "${inputs[@]}"
+taskset -c 0-15 python3 bench/stripes/index_study.py --adjacent "${inputs[@]}" > .work/adjacent-sizes.csv
+taskset -c 5 python3 bench/stripes/reach_study.py --adjacent > .work/adjacent-runs.csv
+taskset -c 0-15 python3 bench/stripes/branch_study.py --adjacent --photos /path/to/kodak > .work/adjacent-profile.csv
+for seed in 8370 8371 8372 8373 8380 8381; do
+    taskset -c 0-15 python3 bench/stripes/measure_team.py --adjacent --waits --rounds 24 \
+        --seed "$seed" --photos /path/to/kodak --output ".work/adjacent-$seed.csv"
+done
+taskset -c 0-15 python3 bench/stripes/cost_study.py --adjacent --rounds 8 \
+    --photos /path/to/kodak > .work/adjacent-hw.csv
+taskset -c 0-15 python3 bench/stripes/cost_study.py --adjacent --memory-ops --rounds 8 \
+    --photos /path/to/kodak > .work/adjacent-ops.csv
+```
