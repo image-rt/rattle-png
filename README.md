@@ -359,6 +359,13 @@ average in this study. Across both 240-round studies it beat
 Single Write in **28 of 40 rotations** on mean time and 20 on P95.
 Plain 8 becomes the experimental latency reference.
 
+[Caching neighboring suffix prices](bench/results/reuse.md)
+saved up to 4.45% of dispatched loads on landscape photos.
+The extra stores and packing instructions outweighed the saving.
+Over 144 Kodak rounds both buffers used **more CPU time in all
+12 rotations** than Plain 8. All four parallel builds reached
+the same 7,632 KiB peak RSS in the timing study.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).
