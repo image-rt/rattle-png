@@ -7,6 +7,7 @@ import unittest
 from cost_study import windows
 from measure_team import REUSE, REUSE_DRIVERS, command, placement
 from reach_study import pixels
+from suffix.lengths import PART, histogram
 from team_report import summarize
 from test_emission import ShiftOutput
 from test_lanes import retry_frame
@@ -15,6 +16,14 @@ from test_team_report import fixtures
 
 
 class Reuse(ShiftOutput):
+    def test_entry_trace(self):
+        marked = bytes(PART+1)
+        data = bytes([1, 3, 4, 5, 6, 7, 8, 9, 255]) + bytes(PART-8)
+        self.assertEqual(histogram(marked+data), [1, 1, PART-8, 1, 1, 1, 1, 1, 1, 2, 511, 511, 511])
+        for bad in (b"", data[:-1], b"\2" + data[1:], data[:1] + b"\2" + data[2:]):
+            with self.assertRaises(ValueError):
+                histogram(bad)
+
     def test_all_slots_and_zero_padding(self):
         # Unique synthetic suffix prices make any stale lane observable.
         prices = list(range(1, 4097)) + [0]*256
