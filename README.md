@@ -380,6 +380,13 @@ and P99 fell 11.60%. Peak RSS rose 5.08%. Across those 120 rounds
 the all-call speedup over v0.1.0 was 10.83×. The separate four-core
 study reached 8.86× by the same measure.
 
+[Splitting eight workers across sixteen stripes](bench/results/grain.md)
+let idle workers take more jobs. Under heavy system load, dynamic
+scheduling beat fixed pairs on mean latency in 11 of 12 rotations.
+Eight-stripe Assist still won **all 12 rotations** against both
+sixteen-stripe schedules on mean latency and kept all 52 originals
+within the 1% size limit. Sixteen stripes passed on 46 of 52.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

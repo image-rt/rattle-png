@@ -1592,3 +1592,39 @@ done
 taskset -c 0-31 python3 bench/stripes/steal_study.py --photos /path/to/kodak > .work/steal-owners.csv
 taskset -c 0-1 python3 bench/stripes/steal_study.py --limited --photos /path/to/kodak > .work/steal-limited.csv
 ```
+
+## Splitting eight workers across sixteen stripes
+
+The [stripe count study](../results/grain.md) compares Plain 8 and
+Assist with two schedules from [one driver](lanes/grain.patch).
+Mode 2 assigns fixed pairs. Mode 102 lets a worker take more than
+one compatible job in the second half. Adding 10 records owners.
+Mode 212 forces all second jobs onto workers 0 and 1 for tests.
+
+Use the serial controls and CPU topology from the takeover experiment.
+The size check covers all three corpora. The replay uses a fresh
+16-stripe Plain 8 encode for each input. The owner trace runs separately
+from the six timing sweeps.
+
+```sh
+python3 bench/stripes/build.py --settle plain8
+python3 bench/stripes/build.py --steal
+python3 bench/stripes/build.py --grain --check-target
+uv run bench/stripes/lanes/grain.py
+python3 bench/stripes/test_grain.py
+inputs=(--photos /path/to/kodak --extra /path/to/medium --unseen /path/to/reserved-jpegs)
+taskset -c 0-15 python3 bench/stripes/index_study.py --grain "${inputs[@]}" > .work/grain-sizes.csv
+taskset -c 0-15 python3 bench/stripes/shortening_study.py --grain "${inputs[@]}"
+for seed in 8470 8480 8481 8471 8472 8482; do
+    if (( seed < 8480 )); then
+        cpus=0-15
+        mode=--grain
+    else
+        cpus=0-31
+        mode=--grain-smt
+    fi
+    taskset -c "$cpus" python3 bench/stripes/measure_team.py "$mode" --waits \
+        --rounds 24 --seed "$seed" --photos /path/to/kodak --output ".work/grain-$seed.csv"
+done
+taskset -c 0-31 python3 bench/stripes/grain_study.py --photos /path/to/kodak > .work/grain-owners.csv
+```
