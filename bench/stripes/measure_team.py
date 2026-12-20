@@ -289,7 +289,18 @@ def prepare(folder, photos, variants):
     return groups, sources, expected
 
 
-def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=False):
+def assignment(variants, driver, trial, offset=0):
+    if variants is SIBLINGS:
+        if driver.startswith("series-"):
+            # Keep both warm serial controls on CPUs 0-15.
+            return (frozenset(range(16)),)
+        return placement(driver, trial + offset)
+    if offset:
+        raise ValueError("CPU set offsets require the sibling study")
+    return placement(driver, trial)
+
+
+def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=False, offset=0):
     groups, sources, expected = prepare(folder, photos, variants)
     rng = random.Random(seed)
     for i in range(rounds):
@@ -315,10 +326,7 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
                     arg = n if name_of_binary.startswith("stripes-") else 6
                     if mode != "cold":
                         exe, extra = command(name_of_binary)
-                        cores = placement(driver, i)
-                        if variants is SIBLINGS and n == 1:
-                            # Keep both warm serial controls on CPUs 0-15.
-                            cores = (frozenset(range(16)),)
+                        cores = assignment(variants, driver, i, offset)
                         calls = invoke(exe, dims, arg, batch, len(frames), *extra,
                                        recycle=driver.startswith("recycle-"),
                                        inplace=driver.startswith("inplace-"), cpu=cpu,
@@ -415,6 +423,8 @@ def main():
     study.add_argument("--memory", action="store_const", const=MEMORY, dest="variants",
                        help="pair compact and full planners with both buffer policies")
     parser.add_argument("--waits", action="store_true", help="record maximum run queue delay per frame")
+    parser.add_argument("--sibling-offset", type=int, choices=range(8), default=0,
+                        help="rotate CPU sets independently of build order in --siblings")
     parser.add_argument("--seed", type=int, default=8194, help="shuffle the photo order independently of driver rotation")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--photos", required=True, type=Path)
@@ -426,6 +436,8 @@ def main():
     pinned = (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY, TOKENS, WRITES, REACH, SETTLE, ADJACENT, REUSE)
     if args.variants in pinned and allowed != set(range(16)):
         parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
+    if args.sibling_offset and args.variants is not SIBLINGS:
+        parser.error("--sibling-offset requires --siblings")
     if args.variants is SIBLINGS:
         try:
             check_siblings(allowed)
@@ -441,7 +453,8 @@ def main():
         metrics = ("cpu_ns",) if mode_uses_cpu(args.variants) else ()
         writer.writerow(FIELDS + metrics + (("max_wait_ns",) if args.waits else ()))
         try:
-            measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD, args.seed, args.waits)
+            measure(Path(tmp), args.photos, args.rounds, writer, args.variants or STANDARD,
+                    args.seed, args.waits, args.sibling_offset)
         finally:
             if args.variants is AFFINITY:
                 os.sched_setaffinity(0, allowed)

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from cost_study import windows
-from measure_team import SIBLINGS, SIBLING_MASKS, check_siblings, command, placement
+from measure_team import SIBLINGS, SIBLING_MASKS, assignment, check_siblings, command, placement
 from team_report import summarize
 from test_team_report import fixtures
 
@@ -52,6 +52,15 @@ class Siblings(unittest.TestCase):
                     self.assertEqual(assignments, placement("inplace-singlewrite", i))
             for worker in range(8):
                 self.assertEqual(set(Counter(row[worker] for row in masks).values()), {24*width//16})
+
+    def test_offset_changes_only_parallel_placement(self):
+        for trial in range(24):
+            for driver, n in SIBLINGS["siblings"]:
+                for offset in range(8):
+                    expected = (frozenset(range(16)),) if n == 1 else placement(driver, trial+offset)
+                    self.assertEqual(assignment(SIBLINGS, driver, trial, offset), expected)
+        with self.assertRaisesRegex(ValueError, "sibling study"):
+            assignment({}, "inplace-plain8", 0, 1)
 
     def test_output_and_rotations(self):
         costs = dict(zip(SIBLING_MASKS, (200, 150, 160, 120), strict=True))
