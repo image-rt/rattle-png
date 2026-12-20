@@ -1457,7 +1457,7 @@ taskset -c 0-15 python3 bench/stripes/shortening_study.py --adjacent "${inputs[@
 taskset -c 0-15 python3 bench/stripes/index_study.py --adjacent "${inputs[@]}" > .work/adjacent-sizes.csv
 taskset -c 5 python3 bench/stripes/reach_study.py --adjacent > .work/adjacent-runs.csv
 taskset -c 0-15 python3 bench/stripes/branch_study.py --adjacent --photos /path/to/kodak > .work/adjacent-profile.csv
-for seed in 8370 8371 8372 8373 8380 8381; do
+for seed in 8370 8371 8372 8373 8380 8381 8390 8391 8392 8393; do
     taskset -c 0-15 python3 bench/stripes/measure_team.py --adjacent --waits --rounds 24 \
         --seed "$seed" --photos /path/to/kodak --output ".work/adjacent-$seed.csv"
 done
