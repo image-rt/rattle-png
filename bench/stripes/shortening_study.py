@@ -12,7 +12,7 @@ import tempfile
 from history_study import images
 from key_study import parts
 from measure_team import (
-    STEAL_DRIVERS, REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS,
+    GRAIN_CODES, STEAL_DRIVERS, REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS,
     COMBINED_DRIVERS, EMISSION_DRIVERS, command,
 )
 from series import invoke, run
@@ -156,8 +156,8 @@ def related(dims, raw, mirrored):
         yield "mirrored", mirror(dims, raw)
 
 
-def check_emission(folder, inputs, reference, drivers=EMISSION_DRIVERS):
-    """Compare persistent token loops to each other and the archived Shift 8 PNGs."""
+def check_emission(folder, inputs, reference, drivers=EMISSION_DRIVERS, *, split=False):
+    """Compare persistent drivers against archived inputs and a matching stripe reference."""
     remaining = {}
     for row in reference:
         key = row["group"], row["image"], row["set"]
@@ -178,8 +178,14 @@ def check_emission(folder, inputs, reference, drivers=EMISSION_DRIVERS):
                 expected = encoded
                 for (label, pixels), image in zip(frames, expected, strict=True):
                     row = remaining.pop((group, name, label), None)
-                    if (not row or run.digest(pixels) != row["input_sha256"]
-                            or run.digest(image) != row["shift_sha256"]):
+                    if not row or run.digest(pixels) != row["input_sha256"]:
+                        raise ValueError((group, name, label, "changed input or Shift 8 PNG"))
+                    if split:
+                        source = folder / "single"
+                        source.write_bytes(pixels)
+                        if image != run.invoke("stripes-plain8", "encode", dims, 16, source, 2)[0]:
+                            raise ValueError((group, name, label, "changed 16-stripe PNG"))
+                    elif run.digest(image) != row["shift_sha256"]:
                         raise ValueError((group, name, label, "changed input or Shift 8 PNG"))
                     png.write_bytes(image)
                     if run.invoke("image-png", "decode", dims, 6, png)[0] != pixels:
@@ -195,6 +201,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--recovery", action="store_true")
+    mode.add_argument("--grain", action="store_true", help="check the independent 16-stripe reference")
     mode.add_argument("--steal", action="store_true", help="compare stripe takeover policies")
     mode.add_argument("--reuse", action="store_true", help="compare suffix price buffers")
     mode.add_argument("--adjacent", action="store_true", help="compare adjacent suffix calculations")
@@ -210,7 +217,7 @@ def main():
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
-    replay = any((args.emission, args.combined, args.carry, args.tokens, args.writes, args.reach, args.settle, args.adjacent, args.reuse, args.steal))
+    replay = any((args.emission, args.combined, args.carry, args.tokens, args.writes, args.reach, args.settle, args.adjacent, args.reuse, args.steal, args.grain))
     if replay and args.report:
         parser.error("replay requires the source images and uses the archived reference")
     if args.report:
@@ -236,6 +243,8 @@ def main():
             drivers = REACH_DRIVERS
         if args.settle:
             drivers = SETTLE_DRIVERS
+        if args.grain:
+            drivers = tuple(GRAIN_CODES)
         if args.steal:
             drivers = STEAL_DRIVERS
         if args.reuse:
@@ -244,7 +253,8 @@ def main():
             drivers = ADJACENT_DRIVERS
         reference = Path(__file__).resolve().parents[1] / "results/recovery-choices.csv.gz"
         with tempfile.TemporaryDirectory() as tmp:
-            print(check_emission(Path(tmp), inputs, read(str(reference)), drivers), "identical Shift 8 PNGs per build")
+            count = check_emission(Path(tmp), inputs, read(str(reference)), drivers, split=args.grain)
+            print(count, "identical 16-stripe PNGs per build" if args.grain else "identical Shift 8 PNGs per build")
         return
     drivers = (*RECOVERY_PATHS, "undiscounted") if args.recovery else DRIVERS
     writer = csv.writer(sys.stdout, lineterminator="\n")
