@@ -366,6 +366,13 @@ Over 144 Kodak rounds both buffers used **more CPU time in all
 12 rotations** than Plain 8. All four parallel builds reached
 the same 7,632 KiB peak RSS in the timing study.
 
+[Giving each Plain 8 worker a pair of physical cores](bench/results/siblings.md)
+with both SMT threads available cut typical latency by 4.15%
+and raised CPU time by 2.21%. Across 240 Kodak rounds, speedup
+over warmed v0.1.0 was **12.16× by per-photo medians** and
+**8.60× by the mean of all calls**. Four-core sets with SMT
+had the lowest P99. All four placements peaked at 7,632 KiB.
+
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
   and [single-threaded DEFLATE](bench/results/deflate.md).

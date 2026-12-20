@@ -1513,3 +1513,40 @@ taskset -c 0-15 python3 bench/stripes/cost_study.py --reuse --rounds 8 \
 taskset -c 0-15 python3 bench/stripes/cost_study.py --reuse --memory-ops --rounds 8 \
     --photos /path/to/kodak > .work/reuse-ops.csv
 ```
+
+## Plain 8 on physical core pairs and SMT siblings
+
+The [sibling study](../results/siblings.md) runs the same Plain 8
+executable in four placements. The Linux harness sets the child
+tasks' affinity once at the first frame gate, before warmup.
+It checks each task's mask after applying it. Nothing changes
+the encoder's eight workers, row cuts or memory allocation.
+
+The study assumes the Ryzen AI Max+ 395 numbering used here.
+The harness checks the allowed CPUs, all 32 thread sibling lists
+and the two L3 groups in sysfs. The two serial controls keep
+CPUs 0–15. For every parallel placement, a worker receives a
+contiguous set of either two or four physical cores, plus the
+corresponding CPUs 16–31 when SMT siblings are eligible. The
+four-core sets each have two workers. The two-core sets have
+one each. The Linux scheduler selects the actual CPU in the set.
+
+Use the same serial controls and Kodak images as above. The
+confirmation sweeps change the starting CPU pair independently
+of the order in which the builds run.
+
+```sh
+python3 bench/stripes/build.py --settle plain8
+python3 bench/stripes/test_siblings.py
+for seed in 8420 8421 8422 8430 8431 8432 8440 8441 8442 8443; do
+    offset=0
+    if (( seed >= 8440 )); then
+        offset=$(( 2 * (seed - 8440) + 1 ))
+    fi
+    taskset -c 0-31 python3 bench/stripes/measure_team.py --siblings --waits \
+        --sibling-offset "$offset" --seed "$seed" --rounds 24 \
+        --photos /path/to/kodak --output ".work/siblings-$seed.csv"
+done
+python3 bench/stripes/team_report.py .work/siblings-84*.csv
+python3 bench/stripes/cost_study.py --siblings --windows .work/siblings-84*.csv
+```
