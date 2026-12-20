@@ -9,6 +9,7 @@ import unittest
 from cost_study import windows
 from measure_team import STEAL, STEAL_SMT, STEAL_DRIVERS, assignment, command, placement
 from series import invoke
+from steal_study import owners, report
 from team_report import summarize
 from test_emission import ShiftOutput
 from test_lanes import retry_frame
@@ -43,6 +44,18 @@ class Steal(ShiftOutput):
             self.compare(dims, n, frames + frames[::-1], STEAL_DRIVERS)
         dims, raw = retry_frame()
         self.compare(dims, 2, [raw, bytes(len(raw)), raw], STEAL_DRIVERS)
+
+    def test_owner_accounting(self):
+        self.assertEqual(owners("stripes-collect", tuple(range(8))), (0, 1))
+        self.assertEqual(owners("stripes-assist", (7,)*8), (7, 8))
+        self.assertEqual(owners("stripes-scan", (0, 0, 2, 3, 4, 5, 6, 7)), (1, 2))
+        with self.assertRaisesRegex(ValueError, "non-caller"):
+            owners("stripes-assist", (0,)*8)
+        for bad in ((0,)*7, (8,)*8, (-1,)*8):
+            with self.assertRaisesRegex(ValueError, "invalid owner"):
+                owners("stripes-scan", bad)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            report([])
 
     def test_profiles_and_masks(self):
         for i, driver in enumerate(STEAL_DRIVERS):
