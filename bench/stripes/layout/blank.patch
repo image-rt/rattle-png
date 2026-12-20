@@ -1,0 +1,62 @@
+# Portions copyright 2026 Anthropic PBC, Apache-2.0 (see ../LICENSE.rattle).
+--- a/deflate/src/links.rt
++++ b/deflate/src/links.rt
+@@ -5,6 +5,8 @@
+
+ use crate::zeros;
+ use bytes::load64;
++use core::simd::prelude::*;
++use core::slice::chunk_at_mut;
+
+ /// So many links from a multiple of it on lie in a row.
+ pub(crate) const PART: usize = 4096;
+@@ -66,9 +68,35 @@
+         let factor = 0x9e37_79b1_85eb_ca87u64.wrapping_shl(key.wrapping_mul(8).wrapping_neg());
+         'rows: while from < to {
+             let count = (to - from).min(PART - from % PART);
++            // Probe once per ordinary chunk. Keep the 16-place lookahead unchanged.
++            if count >= 64 && blank(data, from) {
++                self.add_blank(from, from + 64, factor);
++                from += 64;
++                continue;
++            }
++            let count = count.min(256);
+             self.add_row(data, from, count, factor);
+             from += count;
+         }
++    }
++
++    // Every eight-byte word is zero, hence every hash selects slot zero.
++    // Preserve the old head once. All other links are consecutive, modulo 65536.
++    #[inline(always)]
++    fn add_blank(&mut self, from: usize, next: usize, factor: u64)
++        requires { next ≡ from + 64 }
++    {
++        let earlier = self.earlier.split_at_mut(from & self.mask).1;
++        let offsets = u16x32::from_array([
++            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
++            16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
++        ]);
++        let at = (from & 0xffff) as u16;
++        *chunk_at_mut(earlier, 0) = (offsets + u16x32::splat(at.wrapping_sub(1))).to_array();
++        *chunk_at_mut(earlier, 32) = (offsets + u16x32::splat(at.wrapping_add(31))).to_array();
++        earlier[0] = self.heads[0];
++        self.heads[0] = at.wrapping_add(63);
++        (self.next, self.factor) = (next, factor);
+     }
+
+     /// The same for `count` places, whose links have to lie in a row.
+@@ -126,3 +154,13 @@
+         self.earlier.split_at(from & self.mask).1
+     }
+ }
++
++/// The last load in a batch starts at byte 63 and ends at byte 70.
++#[inline(always)]
++fn blank(data: &[u8], from: usize) -> bool
++    requires { from + 71 ≤ length data.now }
++{
++    (load64(data, from) | load64(data, from + 8) | load64(data, from + 16)
++        | load64(data, from + 24) | load64(data, from + 32) | load64(data, from + 40)
++        | load64(data, from + 48) | load64(data, from + 56) | load64(data, from + 63)) == 0
++}
