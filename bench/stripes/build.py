@@ -333,14 +333,18 @@ def check_tokens(folder, bazel, flags):
     print("Rejected reuse of a token buffer with an unchecked length")
 
 
-def check_target(driver, bazel, flags):
+def check_target(driver, bazel, flags, grain=False):
     """Check the stripe walk even when it wraps within the array."""
     path = driver / "src/team.rt"
     source = path.read_text()
-    marker = "\n    (lane + distance) % n"
+    if grain:
+        marker, replacement = "let at = lane + 2 * step;", "let at = lane + step;"
+    else:
+        marker = "\n    (lane + distance) % n"
+        replacement = marker.replace("distance", "distance + 1")
     if source.count(marker) != 1:
         raise RuntimeError("missing target calculation")
-    path.write_text(source.replace(marker, marker.replace("distance", "distance + 1")))
+    path.write_text(source.replace(marker, replacement))
     try:
         result = subprocess.run([bazel, "build", *flags, f"//{driver}:stripes"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -348,7 +352,7 @@ def check_target(driver, bazel, flags):
             raise RuntimeError(result.stdout)
     finally:
         path.write_text(source)
-    print("Rejected a scan starting on the next stripe")
+    print("Rejected a mixed-parity scan" if grain else "Rejected a scan starting on the next stripe")
 
 
 def check_participants(driver, bazel, flags):
@@ -443,6 +447,7 @@ def adaptive_drivers(folder, driver):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-target", action="store_true", help="check only the scan index mutation")
     parser.add_argument("--check-proof", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--avx512", action="store_true",
@@ -482,6 +487,8 @@ def main():
                       help="try a leading literal in one or both token loops")
     mode.add_argument("--shortening", choices=("smooth", "whole", "whole4", "shift4", "quarter", "rebate"),
                       help="vary when the reverse planner tries a match one byte shorter")
+    mode.add_argument("--grain", action="store_true",
+                      help="compare fixed and stealable second stripes on each Plain 8 worker")
     mode.add_argument("--steal", action="store_true",
                       help="allow workers to take pending Plain 8 stripes")
     mode.add_argument("--dispatch", action="store_true",
@@ -515,11 +522,15 @@ def main():
     mode.add_argument("--single-idat", action="store_true",
                         help="build the original stripe framing control from git")
     args = parser.parse_args()
+    if args.check_target and not (args.grain or args.steal):
+        parser.error("--check-target requires --grain or --steal")
     os.chdir(ROOT)
     local = RATTLE / "rattle/build/bazel"
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.grain:
+            args.steal = True
         if args.adjacent or args.reuse or args.steal:
             args.settle = "plain8"
         if args.settle or args.reach:
@@ -681,6 +692,9 @@ def main():
         if args.steal:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/steal.patch"], check=True)
             binary = "stripes-steal"
+        if args.grain:
+            subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/grain.patch"], check=True)
+            binary = "stripes-grain"
         if args.reuse:
             patches = ("ring256", "ring8") if args.reuse == "ring8" else ("ring256",)
             for patch in patches:
@@ -740,9 +754,9 @@ def main():
         for name, path in binaries.items():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
+        if args.steal and (args.check_proof or args.check_target):
+            check_target(driver, bazel, flags, args.grain)
         if args.check_proof:
-            if args.steal:
-                check_target(driver, bazel, flags)
             if args.reuse:
                 for change in ("packed", "paired"):
                     check_loop_bound(folder, bazel, flags, change)
