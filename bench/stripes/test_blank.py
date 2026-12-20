@@ -56,6 +56,8 @@ class Report(unittest.TestCase):
             with redirect_stdout(output):
                 report(rows, variants)
             self.assertIn("photos " + variants[-1], output.getvalue())
+            if variants == LOOK_DRIVERS:
+                self.assertIn("graphics stripes-look 0 0 1", output.getvalue())
             for bad in (rows[:-1], rows + rows[:1], [dict(rows[0], order=1), *rows[1:]],
                         [dict(rows[0], output_sha256="changed"), *rows[1:]],
                         [dict(rows[0], cpu_ns=0), *rows[1:]], [r for r in rows if r["round"] != 1]):

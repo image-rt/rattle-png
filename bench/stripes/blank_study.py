@@ -3,6 +3,7 @@ import argparse
 from collections import defaultdict
 import csv
 from itertools import permutations
+from math import factorial
 from pathlib import Path
 import random
 from statistics import mean, median
@@ -108,10 +109,10 @@ def report(rows, variants=BLANK_DRIVERS):
     if len(seen) != count*len(names)*len(variants):
         raise ValueError("missing frame")
 
-    def summary(images, driver):
-        calls = [row for image in images for row in groups[image, driver]]
+    def summary(images, driver, data):
+        calls = [row for image in images for row in data[image, driver]]
         ns = sorted(int(row["ns"]) for row in calls)
-        cpu = mean(median(int(row["cpu_ns"]) for row in groups[image, driver]) for image in images)
+        cpu = mean(median(int(row["cpu_ns"]) for row in data[image, driver]) for image in images)
         return (mean(ns)/1e6, cpu/1e6, ns[(99*len(ns)-1)//100]/1e6,
                 max(int(row["peak_kib"]) for row in calls))
 
@@ -119,11 +120,25 @@ def report(rows, variants=BLANK_DRIVERS):
     print("image driver mean_ms CPU_ms P99_ms peak_KiB mean_change CPU_change")
     cases = [(image, [image]) for image in (*GRAPHICS, *CONTROLS)]
     for label, images in [*cases, ("graphics", GRAPHICS), ("photos", sorted(PHOTOS))]:
-        a = summary(images, variants[0])
+        a = summary(images, variants[0], groups)
         for driver in variants:
-            b = summary(images, driver)
+            b = summary(images, driver, groups)
             print(label, driver, *(f"{x:.3f}" for x in b[:3]), b[3],
                   f"{b[0]/a[0]-1:+.2%}", f"{b[1]/a[1]-1:+.2%}")
+
+    # Six rounds contain all six orders or three forward/reverse pairs.
+    if all(len(values) % 6 == 0 for values in rounds.values()):
+        windows = defaultdict(lambda: defaultdict(list))
+        for key, calls in groups.items():
+            for r in calls:
+                windows[int(r["seed"]), (int(r["round"])-1)//6][key].append(r)
+        print("group driver lower_mean lower_CPU six_round_windows")
+        for label, images in (("graphics", GRAPHICS), ("photos", sorted(PHOTOS))):
+            for driver in variants[1:]:
+                pairs = [(summary(images, variants[0], data), summary(images, driver, data))
+                         for data in windows.values()]
+                wins = [sum(b[i] < a[i] for a, b in pairs) for i in (0, 1)]
+                print(label, driver, *wins, len(pairs))
 
 
 def main():
@@ -139,7 +154,7 @@ def main():
     if args.report:
         report((r for path in args.report for r in read(path)), variants)
     else:
-        if args.rounds < 1 or args.rounds % len(list(permutations(variants))):
+        if args.rounds < 1 or args.rounds % factorial(len(variants)):
             parser.error("use complete permutations of the encoders")
         with tempfile.TemporaryDirectory() as folder:
             measure(Path(folder), args.photos, args.rounds, args.seed, variants)
