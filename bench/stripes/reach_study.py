@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 from cost_study import EVENTS, count_batch, read
-from measure_team import ADJACENT_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, command, order
+from measure_team import REUSE_DRIVERS, ADJACENT_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, command, order
 from series import invoke, run
 
 DIMS = (65536, 1, 3)
@@ -16,6 +16,7 @@ FRAMES = 16
 ROUNDS = 2 * len(REACH_DRIVERS)
 CASES = ("noise", "7", "8", "11", "12", "15", "16", "23", "24", "40", "mixed")
 # Compare short runs with lengths around backward and forward cover limits.
+REUSE_CASES = ("noise", "3", "4", "7", "8", "9", "10", "15", "23", "24", "258", "mixed")
 ADJACENT_CASES = ("noise", "2", "3", "4", "5", "7", "8", "23", "24", "258", "mixed")
 SETTLE_CASES = ("noise", "7", "8", "23", "24", "25", "239", "240", "241", "258", "mixed")
 
@@ -85,11 +86,14 @@ def report(rows, drivers=REACH_DRIVERS, cases=CASES):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reuse", action="store_true", help="compare suffix price buffers on repeated strings")
     mode.add_argument("--adjacent", action="store_true", help="compare paired suffixes on repeated strings")
     mode.add_argument("--settle", action="store_true", help="compare reverse loops at cover boundaries")
     parser.add_argument("--report")
     args = parser.parse_args()
     study = (SETTLE_DRIVERS, SETTLE_CASES) if args.settle else (REACH_DRIVERS, CASES)
+    if args.reuse:
+        study = REUSE_DRIVERS, REUSE_CASES
     if args.adjacent:
         study = ADJACENT_DRIVERS, ADJACENT_CASES
     if args.report:

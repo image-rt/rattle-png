@@ -96,6 +96,7 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
     if driver in ("stripes-stable", "stripes-narrow", "stripes-shift",
                   "stripes-whole", "stripes-whole4", "stripes-smooth", "stripes-shift4", "stripes-rebate",
                   "stripes-lead-fast", "stripes-lead-tail", "stripes-lead-both",
+                  "stripes-ring256", "stripes-ring8",
                   "stripes-staged", "stripes-expanded",
                   "stripes-roll8", "stripes-plain4", "stripes-plain8",
                   "stripes-flags16", "stripes-reach4", "stripes-flags16-reach4",

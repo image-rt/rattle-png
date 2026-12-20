@@ -10,7 +10,7 @@ import tempfile
 
 from cost_study import DIMS, read
 from measure_team import (
-    ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS,
+    REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS,
     COMBINED_DRIVERS, PHOTOS, command, run,
 )
 
@@ -50,7 +50,7 @@ def cycle_report(rows, drivers=CARRY_DRIVERS):
         samples[key][name] = n
     if not all(c[SYMBOLS[0]] for c in samples.values()):
         raise ValueError("missing reverse planner cycle samples")
-    show_lengthen = drivers in (REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS)
+    show_lengthen = drivers in (REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS, REUSE_DRIVERS)
     if show_lengthen and not all(c[LENGTHEN] for c in samples.values()):
         raise ValueError("missing lengthen cycle samples")
     print("driver samples add_up share hurry follow" + (" lengthen share" if show_lengthen else ""))
@@ -112,6 +112,8 @@ if __name__ == "__main__":
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--carry", action="store_const", dest="drivers", const=CARRY_DRIVERS,
                        help="profile cycles by symbol for suffix variants")
+    study.add_argument("--reuse", action="store_const", dest="drivers", const=REUSE_DRIVERS,
+                       help="profile cycles for suffix price buffers")
     study.add_argument("--adjacent", action="store_const", dest="drivers", const=ADJACENT_DRIVERS,
                        help="profile cycles for adjacent suffix calculations")
     study.add_argument("--settle", action="store_const", dest="drivers", const=SETTLE_DRIVERS,

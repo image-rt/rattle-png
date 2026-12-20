@@ -10,7 +10,7 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS,
+    REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS,
     DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
     RECOVERY_DRIVERS, SHORTEN_DRIVERS, SHIFT_BUILDS, SHIFT_IDENTICAL, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
 )
@@ -117,6 +117,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reuse", action="store_true", help="compare suffix price buffers")
     mode.add_argument("--adjacent", action="store_true", help="compare adjacent suffix calculations")
     mode.add_argument("--settle", action="store_true", help="compare reverse loops")
     mode.add_argument("--reach", action="store_true", help="compare long-match variants")
@@ -136,7 +137,9 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
-    if args.adjacent:
+    if args.reuse:
+        variants = [(d, 8) for d in REUSE_DRIVERS]
+    elif args.adjacent:
         variants = [(d, 8) for d in ADJACENT_DRIVERS]
     elif args.settle:
         variants = [(d, 8) for d in SETTLE_DRIVERS]
