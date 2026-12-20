@@ -10,7 +10,7 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    BLANK_DRIVERS, GRAIN_CODES, GRAIN_DRIVERS, STEAL_DRIVERS, REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS,
+    BLANK_DRIVERS, LOOK_DRIVERS, GRAIN_CODES, GRAIN_DRIVERS, STEAL_DRIVERS, REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS,
     DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
     RECOVERY_DRIVERS, SHORTEN_DRIVERS, SHIFT_BUILDS, SHIFT_IDENTICAL, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
 )
@@ -119,6 +119,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--look", action="store_true", help="also check sampled zero-run retries")
     mode.add_argument("--blank", action="store_true", help="compare zero runs against Assist")
     mode.add_argument("--grain", action="store_true", help="compare eight versus sixteen stripes")
     mode.add_argument("--steal", action="store_true", help="compare stripe takeover policies")
@@ -142,7 +143,9 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
-    if args.blank:
+    if args.look:
+        variants = [(d, 8) for d in LOOK_DRIVERS]
+    elif args.blank:
         variants = [(d, 8) for d in BLANK_DRIVERS]
     elif args.grain:
         variants = [(d, 8) for d in GRAIN_DRIVERS]

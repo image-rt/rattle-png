@@ -12,7 +12,7 @@ import tempfile
 from history_study import images
 from key_study import parts
 from measure_team import (
-    BLANK_DRIVERS, GRAIN_CODES, STEAL_DRIVERS, REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS,
+    BLANK_DRIVERS, LOOK_DRIVERS, GRAIN_CODES, STEAL_DRIVERS, REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS,
     COMBINED_DRIVERS, EMISSION_DRIVERS, command,
 )
 from series import invoke, run
@@ -201,6 +201,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--recovery", action="store_true")
+    mode.add_argument("--look", action="store_true", help="also check sampled zero-run retries")
     mode.add_argument("--blank", action="store_true", help="verify zero runs against Shift 8")
     mode.add_argument("--grain", action="store_true", help="check the independent 16-stripe reference")
     mode.add_argument("--steal", action="store_true", help="compare stripe takeover policies")
@@ -218,7 +219,7 @@ def main():
     for name in ("photos", "extra", "unseen"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
-    replay = any((args.emission, args.combined, args.carry, args.tokens, args.writes, args.reach, args.settle, args.adjacent, args.reuse, args.steal, args.grain, args.blank))
+    replay = any((args.emission, args.combined, args.carry, args.tokens, args.writes, args.reach, args.settle, args.adjacent, args.reuse, args.steal, args.grain, args.blank, args.look))
     if replay and args.report:
         parser.error("replay requires the source images and uses the archived reference")
     if args.report:
@@ -244,6 +245,8 @@ def main():
             drivers = REACH_DRIVERS
         if args.settle:
             drivers = SETTLE_DRIVERS
+        if args.look:
+            drivers = LOOK_DRIVERS
         if args.blank:
             drivers = BLANK_DRIVERS
         if args.grain:

@@ -1,0 +1,15 @@
+# Apply after blank.patch. A nonzero sample rules out a batch at the next probe.
+--- a/deflate/src/links.rt
++++ b/deflate/src/links.rt
+@@ -75,7 +75,10 @@
+                 from += 64;
+                 continue;
+             }
+-            let count = count.min(256);
++            // On a miss, retry only if a zero word suggests another run.
++            // Otherwise link the rest of this part in one scalar loop.
++            let retry = count >= 320 && load64(data, from + 256) == 0;
++            let count = if retry { 256 } else { count };
+             self.add_row(data, from, count, factor);
+             from += count;
+         }

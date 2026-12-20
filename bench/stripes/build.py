@@ -487,6 +487,8 @@ def main():
                       help="try a leading literal in one or both token loops")
     mode.add_argument("--shortening", choices=("smooth", "whole", "whole4", "shift4", "quarter", "rebate"),
                       help="vary when the reverse planner tries a match one byte shorter")
+    mode.add_argument("--look", action="store_true",
+                      help="sample before retrying zero-run linking in Assist")
     mode.add_argument("--blank", action="store_true",
                       help="batch links for zero runs in the Assist encoder")
     mode.add_argument("--grain", action="store_true",
@@ -531,6 +533,8 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
+        if args.look:
+            args.blank = True
         if args.grain or args.blank:
             args.steal = True
         if args.adjacent or args.reuse or args.steal:
@@ -697,6 +701,9 @@ def main():
         if args.blank:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "layout/blank.patch"], check=True)
             binary = "stripes-blank"
+        if args.look:
+            subprocess.run(["git", "apply", "--directory", folder, HERE / "layout/look.patch"], check=True)
+            binary = "stripes-look"
         if args.grain:
             subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/grain.patch"], check=True)
             binary = "stripes-grain"
