@@ -131,7 +131,12 @@ def check_writes(folder, bazel, flags):
 
 def check_loop_bound(folder, bazel, flags, mode, *, deferred=False):
     """Mutate a selector or planner bound and require a failed proof."""
-    if mode in ("packed", "paired"):
+    if mode == "blank":
+        path = folder / "deflate/src/links.rt"
+        marker, replacement = "from + 71 ≤ length data.now", "from + 70 ≤ length data.now"
+        function = "links-blank"
+        message = "Rejected the last eight-byte zero probe with only seven bytes left"
+    elif mode in ("packed", "paired"):
         path = folder / "deflate/src/wide_plan.rt"
         if mode == "packed":
             marker, replacement = "(here >> 32)", "(here >> 31)"
@@ -769,6 +774,8 @@ def main():
         if args.steal and (args.check_proof or args.check_target):
             check_target(driver, bazel, flags, args.grain)
         if args.check_proof:
+            if args.blank:
+                check_loop_bound(folder, bazel, flags, "blank")
             if args.reuse:
                 for change in ("packed", "paired"):
                     check_loop_bound(folder, bazel, flags, change)
