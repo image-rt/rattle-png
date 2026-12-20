@@ -349,7 +349,15 @@ removed **24.93% of branches** with Plain 8 on landscape photos.
 Over 240 matched rounds on all 24 Kodak images it used 0.15%
 less CPU time than Single Write and took 0.23% longer on average.
 Peak memory stayed within 12 KiB across all four parallel builds.
-Single Write remains the experimental reference.
+Single Write was retained as the control for the next study.
+
+[Computing adjacent suffixes together](bench/results/adjacent.md)
+reduced CPU time by 1.13% with Staged against Single Write, while
+mean elapsed time rose 0.56%. Expanding both minima used more CPU
+than Staged in 17 of 20 paired rotations. Plain 8 was fastest on
+average in this study. Across both 240-round studies it beat
+Single Write in **28 of 40 rotations** on mean time and 20 on P95.
+Plain 8 becomes the experimental latency reference.
 
 - [Run the benchmarks](bench/README.md) or compare [Rust png, libpng and libspng](bench/results/README.md).
 - Explore [CRC-32 and Paeth](bench/results/runtime.md), [SIMD and parallel encoding](bench/results/stripes.md)
