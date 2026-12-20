@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from cost_study import windows
+from grain_study import transfers, report
 from measure_team import GRAIN, GRAIN_SMT, GRAIN_DRIVERS, assignment, placement
 from series import invoke, run
 from team_report import summarize
@@ -54,6 +55,15 @@ class Grain(unittest.TestCase):
                             self.assertTrue(0 <= owner < n and owner % 2 == job % 2)
                             if code != 112:
                                 self.assertEqual(owner, job if code == 12 else job % 2)
+
+    def test_owner_trace(self):
+        self.assertEqual(transfers("0123456701234567"), (0, 2))
+        self.assertEqual(transfers("0123456701010101"), (6, 5))
+        for bad in ("01234567", "1123456701234567", "0123456701234568", "0123456710234567"):
+            with self.assertRaises(ValueError):
+                transfers(bad)
+        with self.assertRaisesRegex(ValueError, "incomplete size reference"):
+            report([], [])
 
     def test_controls_and_matching_outputs(self):
         for study in (GRAIN, GRAIN_SMT):
