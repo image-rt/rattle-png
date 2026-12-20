@@ -110,7 +110,7 @@ def invoke(driver, dims, arg, source, count, *extra, recycle=False, inplace=Fals
         mode %= 100
         doubled = workers <= 8 and workers % 2 == 0 and h >= 2*workers
         diagnostics[driver] = 2 + (6 if doubled else 3) * workers
-    if driver == "stripes-steal":
+    if driver in ("stripes-steal", "stripes-blank"):
         mode %= 100
         diagnostics[driver] = 2 + 3 * workers
     if driver == "stripes-dispatch":

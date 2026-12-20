@@ -165,6 +165,7 @@ STEAL = {"steal": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in STEAL_DRIVERS
 ]}
 STEAL_SMT = {"steal-smt": STEAL["steal"]}
+BLANK_DRIVERS = ("stripes-assist", "stripes-blank")
 GRAIN_CODES = {"stripes-paired16": 2, "stripes-take16": 102}
 GRAIN_DRIVERS = ("stripes-plain8", "stripes-assist", *GRAIN_CODES)
 GRAIN = {"grain": WARM[:2] + [
@@ -172,9 +173,9 @@ GRAIN = {"grain": WARM[:2] + [
 ]}
 GRAIN_SMT = {"grain-smt": GRAIN["grain"]}
 SHIFT_IDENTICAL = frozenset((*EMISSION_DRIVERS, *COMBINED_DRIVERS, *CARRY_DRIVERS, *TOKEN_DRIVERS,
-                             *WRITE_DRIVERS, *REACH_DRIVERS, *SETTLE_DRIVERS, *ADJACENT_DRIVERS, *REUSE_DRIVERS, *STEAL_DRIVERS))
+                             *WRITE_DRIVERS, *REACH_DRIVERS, *SETTLE_DRIVERS, *ADJACENT_DRIVERS, *REUSE_DRIVERS, *STEAL_DRIVERS, *BLANK_DRIVERS))
 SHIFT_GROUPS = (SHORTEN_DRIVERS, RECOVERY_DRIVERS, EMISSION_DRIVERS, COMBINED_DRIVERS, CARRY_DRIVERS,
-                TOKEN_DRIVERS, WRITE_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS, REUSE_DRIVERS, STEAL_DRIVERS)
+                TOKEN_DRIVERS, WRITE_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS, REUSE_DRIVERS, STEAL_DRIVERS, BLANK_DRIVERS)
 SHIFT_BUILDS = frozenset(name for group in SHIFT_GROUPS for name in group)
 CPU_STUDIES = {"grain": GRAIN, "grain-smt": GRAIN_SMT,
                "steal": STEAL, "steal-smt": STEAL_SMT,
@@ -240,6 +241,8 @@ def placement(driver, trial):
 
 
 def command(name):
+    if name == "stripes-blank":
+        return name, (STEAL_CODES["stripes-assist"],)
     if name in GRAIN_CODES:
         return "stripes-grain", (GRAIN_CODES[name],)
     if name in STEAL_CODES:
