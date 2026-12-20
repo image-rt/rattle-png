@@ -333,6 +333,24 @@ def check_tokens(folder, bazel, flags):
     print("Rejected reuse of a token buffer with an unchecked length")
 
 
+def check_target(driver, bazel, flags):
+    """Check the stripe walk even when it wraps within the array."""
+    path = driver / "src/team.rt"
+    source = path.read_text()
+    marker = "\n    (lane + distance) % n"
+    if source.count(marker) != 1:
+        raise RuntimeError("missing target calculation")
+    path.write_text(source.replace(marker, marker.replace("distance", "distance + 1")))
+    try:
+        result = subprocess.run([bazel, "build", *flags, f"//{driver}:stripes"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0 or "error: `team-target` has goals" not in result.stdout:
+            raise RuntimeError(result.stdout)
+    finally:
+        path.write_text(source)
+    print("Rejected a scan starting on the next stripe")
+
+
 def check_participants(driver, bazel, flags):
     """Omitting the caller would let a group start before routing finishes."""
     path = driver / "src/team.rt"
@@ -464,6 +482,8 @@ def main():
                       help="try a leading literal in one or both token loops")
     mode.add_argument("--shortening", choices=("smooth", "whole", "whole4", "shift4", "quarter", "rebate"),
                       help="vary when the reverse planner tries a match one byte shorter")
+    mode.add_argument("--steal", action="store_true",
+                      help="allow workers to take pending Plain 8 stripes")
     mode.add_argument("--dispatch", action="store_true",
                       help="release the Shift workers through separate start barriers")
     mode.add_argument("--shift", action="store_true",
@@ -500,7 +520,7 @@ def main():
     bazel = os.environ.get("BAZEL") or (local if local.is_file() else "bazel")
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="stripe_") as tmp:
         folder = Path(tmp).relative_to(ROOT)
-        if args.adjacent or args.reuse:
+        if args.adjacent or args.reuse or args.steal:
             args.settle = "plain8"
         if args.settle or args.reach:
             args.writes = "singlewrite"
@@ -658,6 +678,9 @@ def main():
                 subprocess.run(["git", "apply", "--directory", folder,
                                 HERE / "layout" / f"{patch}.patch"], check=True)
             binary = "stripes-" + args.settle
+        if args.steal:
+            subprocess.run(["git", "apply", "--directory", folder, HERE / "lanes/steal.patch"], check=True)
+            binary = "stripes-steal"
         if args.reuse:
             patches = ("ring256", "ring8") if args.reuse == "ring8" else ("ring256",)
             for patch in patches:
@@ -718,6 +741,8 @@ def main():
             subprocess.run(["install", "-m", "755", Path("bazel-bin") / path, output / name],
                            check=True)
         if args.check_proof:
+            if args.steal:
+                check_target(driver, bazel, flags)
             if args.reuse:
                 for change in ("packed", "paired"):
                     check_loop_bound(folder, bazel, flags, change)

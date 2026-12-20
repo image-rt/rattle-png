@@ -1,0 +1,222 @@
+# Apply after the Plain 8 driver patches.
+--- a/driver/src/team.rt
++++ b/driver/src/team.rt
+@@ -12,17 +12,21 @@
+     end: usize,
+     left: usize,
+     right: usize,
++    // The hash table size follows the stripe even when a different
++    // worker claims it. Keep completion after collection until dispatch.
++    workspace: deflate::Workspace,
++    finished: Option<usize>,
++    result: Option<(Piece, u128, Option<Instant>, usize)>,
+ }
+
+ #[derive(Drop)]
+ struct Team {
+     frames: Vec<Mutex<Frame>>,
+-    slots: Vec<[Mutex<Option<(Piece, u128, Option<Instant>)>>; 2]>,
+     gate: Barrier,
+     history: usize,
+     margin: usize,
+     policy: usize,
+-    mask: usize,
++    schedule: usize,
+ }
+
+ // Reproduce the worker tree's default cuts for a serial reference.
+@@ -94,17 +98,19 @@
+     assert!(inplace && !recycle && w > 0 && h > 0 && (c == 3 || c == 4));
+     assert!(size <= 268435456 && size + h as usize <= 268435456);
+     assert!(row.checked_mul(h as usize) == Some(size));
++    let schedule = mode / 100;
++    let mode = mode % 100;
++    assert!(schedule <= 3);
+     assert!(workers > 0 && workers <= 16 && mode <= 14 && mode % 10 <= 4);
+     let n = workers.min(h as usize);
+     let (history, margin) = settings(row, h as usize, n, mode % 10);
+-    let mut slots = Vec::new();
+     let mut frames = Vec::new();
+-    for _ in 0..n {
++    for lane in 0..n {
+         frames.push(Mutex::new(Frame { pixels: Vec::new(), begin: 0, end: 0,
+-                                       left: 0, right: 0 }));
+-        slots.push([Mutex::new(None), Mutex::new(None)]);
+-    }
+-    let team = Team { history, margin, slots, gate: Barrier::new(n), frames, policy: mode, mask: 15 };
++            left: 0, right: 0, finished: None, result: None,
++            workspace: deflate::Workspace::new(15 | ((lane & 1) * 16)) }));
++    }
++    let team = Team { history, margin, schedule, gate: Barrier::new(n), frames, policy: mode };
+     serve(&team, w, h, c, 0, size, 0, n, count, Some(file));
+ }
+
+@@ -125,10 +131,9 @@
+     }
+     assert!(row <= 268435456 && team.margin <= 16 && lane < team.frames.len());
+     let history = if lane == 0 { 0 } else { team.history };
+-    let (overlap, offset) = super::overlap(history, row);
++    let (overlap, _) = super::overlap(history, row);
+     let padded = (end - start) / row + overlap;
+     let extra = if lane == 0 { team.margin } else { 0 };
+-    let nominal = ((end - start) / row + extra) * (row + 1);
+     let capacity = padded + extra;
+     let length = row + capacity * (row + 1);
+     {
+@@ -139,19 +144,10 @@
+         frame.begin = row * (1 + overlap);
+         frame.end = row * (1 + overlap) + end - start;
+     }
+-    // Only the leaf worker touches this state, including the caller lane.
+-    let mut workspace = deflate::Workspace::new(team.mask | ((lane & 1) * 16));
+     let mut gate = [0u8; 1];
+     team.gate.wait();
+     let trace = team.policy >= 10;
+     for turn in 0..count {
+-        // Hold the result slot before dispatch. The caller can take it
+-        // after release. A worker may reach the next dispatch immediately,
+-        // so the next frame uses the other slot until the caller joins it.
+-        assert!(lane < team.slots.len());
+-        let bank = turn % 2;
+-        let mut slot = team.slots[lane][bank].lock();
+-        assert!(slot.is_none());
+         if let Some(reader) = &mut file {
+             for slot in &team.frames {
+                 let mut frame = slot.lock();
+@@ -168,42 +164,38 @@
+         }
+         let setup = if trace { clock.elapsed().as_nanos() } else { 0 };
+         team.gate.wait();
+-        let work = Instant::now();
+-        let part = {
+-            let mut frame = team.frames[lane].lock();
+-            let (a, b) = (frame.left, frame.right);
+-            assert!(a <= 16 && b <= 16 && c > 0);
+-            let rows = padded + b;
+-            assert!(rows >= a);
+-            let rows = rows - a;
+-            assert!(rows <= 268435456);
+-            // The second frame has already moved b rows toward the front.
+-            let lo = if lane == 1 {
+-                assert!(a >= b);
+-                row * (a - b)
+-            } else { row * a };
+-            let hi = (lo + row + row * rows).checked_add(rows).unwrap();
+-            assert!(hi <= frame.pixels.len());
+-            let data = &mut frame.pixels[lo..hi];
+-            filter_backwards(data, rows, row, c as usize);
+-            assert!(data.len() >= row + offset);
+-            super::with_history(&data[row + offset..], history, lane == 0, file.is_some(), &mut workspace, nominal)
+-        };
+-        let elapsed = if trace { work.elapsed().as_nanos() } else { 0 };
+-        *slot = Some((part, elapsed, if trace { Some(Instant::now()) } else { None }));
+-        core::mem::drop(slot);
++        let n = team.frames.len();
++        assert!(lane < n && n <= 16);
++        // 0 collects in order. 1 lets the caller try idle stripes first.
++        // 2 lets everyone help. 3 forces caller takeover for tests.
++        if team.schedule != 3 || file.is_some() {
++            let scan = team.schedule == 2 || (team.schedule == 1 && file.is_some());
++            let limit = if scan { n } else { 1 };
++            for distance in 0..limit {
++                assert!(distance < n);
++                let job = target(lane, distance, n);
++                if let Ok(mut frame) = team.frames[job].try_lock() {
++                    finish(&mut frame, team, job, lane, row, c, turn, trace);
++                }
++            }
++        }
+         if file.is_some() {
+             let mut pieces = Vec::new();
+             let mut times = Vec::new();
+-            for pair in &team.slots {
+-                let (part, ns, stop) = pair[bank].lock().take().unwrap();
+-                if trace { times.push((ns, stop.unwrap())); }
++            // A pending job is ours. A busy job publishes before unlocking.
++            // Taking its piece leaves the turn marker for late scanners.
++            for job in 0..n {
++                assert!(job < team.frames.len());
++                let mut frame = team.frames[job].lock();
++                finish(&mut frame, team, job, lane, row, c, turn, trace);
++                let (part, ns, stop, owner) = frame.result.take().unwrap();
++                if trace { times.push((ns, stop.unwrap(), owner)); }
+                 pieces.push(part);
+             }
+             let collected = if trace { clock.elapsed().as_nanos() } else { 0 };
+             let mut spans = Vec::new();
+-            for (ns, stop) in times {
+-                spans.push((ns, stop.elapsed().as_nanos()));
++            for (ns, stop, owner) in times {
++                spans.push((ns, stop.elapsed().as_nanos(), owner));
+             }
+             let storage = std::mem::replace(&mut team.frames[lane].lock().pixels, Vec::new());
+             let mut out = assemble(w, h, c, pieces, storage);
+@@ -214,9 +206,10 @@
+             if trace {
+                 eprintln!("{}", setup);
+                 eprintln!("{}", collected);
+-                for (ns, lag) in spans {
++                for (ns, lag, owner) in spans {
+                     eprintln!("{}", ns);
+                     eprintln!("{}", lag);
++                    eprintln!("{}", owner);
+                 }
+             }
+             io::stdin().read_exact(&mut gate).unwrap();
+@@ -347,3 +340,56 @@
+         i -= 1;
+     }
+ }
++
++// Each probe visits a different stripe, starting with our own.
++#[never_panics]
++fn target(lane: usize, distance: usize, n: usize) -> usize
++    requires { (lane < n) × (distance < n) × (n ≤ 16) }
++    ensures bound { result < n }
++    ensures index { result ≡ (lane + distance) % n }
++{
++    (lane + distance) % n
++}
++
++// Called only while holding the stripe mutex. No other stripe is
++// locked here. The next barrier keeps old scanners out of the next
++// generation until the caller has collected and routed all stripes.
++#[unconfined]
++fn finish(frame: &mut Frame, team: &Team, lane: usize, owner: usize, row: usize,
++          c: u8, turn: usize, trace: bool) {
++    if frame.finished == Some(turn) {
++        return;
++    }
++    assert!(frame.result.is_none());
++    assert!(row > 0 && row <= 268435456 && team.margin <= 16);
++    assert!(lane < team.frames.len() && lane < 16);
++    assert!(frame.begin <= frame.end && frame.end - frame.begin <= 268435456);
++    let work = Instant::now();
++    let history = if lane == 0 { 0 } else { team.history };
++    let (overlap, offset) = super::overlap(history, row);
++    let base = (frame.end - frame.begin) / row;
++    let padded = base + overlap;
++    let extra = if lane == 0 { team.margin } else { 0 };
++    let nominal = (base + extra) * (row + 1);
++    let (a, b) = (frame.left, frame.right);
++    assert!(a <= 16 && b <= 16 && c > 0);
++    let rows = padded + b;
++    assert!(rows >= a);
++    let rows = rows - a;
++    assert!(rows <= 268435456);
++    // The second frame has already moved b rows toward the front.
++    let lo = if lane == 1 {
++        assert!(a >= b);
++        row * (a - b)
++    } else { row * a };
++    let hi = (lo + row + row * rows).checked_add(rows).unwrap();
++    assert!(hi <= frame.pixels.len());
++    let data = &mut frame.pixels[lo..hi];
++    filter_backwards(data, rows, row, c as usize);
++    assert!(data.len() >= row + offset);
++    let part = super::with_history(&data[row + offset..], history, lane == 0,
++                                   lane + 1 == team.frames.len(), &mut frame.workspace, nominal);
++    let elapsed = if trace { work.elapsed().as_nanos() } else { 0 };
++    frame.result = Some((part, elapsed, if trace { Some(Instant::now()) } else { None }, owner));
++    frame.finished = Some(turn);
++}
