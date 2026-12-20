@@ -83,7 +83,7 @@ def summarize(rows):
         print("| Build | Workers | Mean ms | P95 ms | vs original | vs current | Peak MiB | "
               f"Bytes | Growth | ≤1% | Both (≥{goal}×) | Max MiB | Worst growth |")
         print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-        cpu_rows, shift_rows, wait_rows = [], [], []
+        cpu_rows, shift_rows, wait_rows, tail_rows = [], [], [], []
         for driver, n in drivers:
             cpu, rss, delays = defaultdict(list), [], []
             times, peaks, sizes = defaultdict(list), [], {}
@@ -115,6 +115,11 @@ def summarize(rows):
             typical = {name: median(vals) for name, vals in times.items()}
             ns = mean(typical.values())
             tail = p95(x for vals in times.values() for x in vals)
+            if mode == "siblings":
+                ordered = sorted(x for group in times.values() for x in group)
+                tail_rows.append((driver, ordered[(99*len(ordered)-1)//100],
+                                  sum(x > 2_000_000 for x in ordered),
+                                  sum(x > 4_000_000 for x in ordered), len(ordered)))
             if waits:
                 wait_rows.append((driver, n, median(delays), p95(delays)))
             if (driver, n) == drivers[0]:
@@ -141,6 +146,12 @@ def summarize(rows):
             print("|---|---:|---:|---|---:|---:|")
             for driver, ns20, speed20, photo, low, passed in shift_rows:
                 print(f"| {driver} | {ns20/1000:.1f} | {speed20:.5f}× | {photo} | {low:.5f}× | {passed} |")
+            print()
+        if tail_rows:
+            print("| Build | P99 ms | >2 ms | >4 ms | Calls |")
+            print("|---|---:|---:|---:|---:|")
+            for name, p99, two, four, calls in tail_rows:
+                print(f"| {name} | {p99/1e6:.3f} | {two} | {four} | {calls} |")
             print()
         if wait_rows:
             print("| Build | Workers | Median max wait ms | P95 max wait ms |")

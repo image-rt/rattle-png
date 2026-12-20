@@ -62,6 +62,18 @@ class Siblings(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sibling study"):
             assignment({}, "inplace-plain8", 0, 1)
 
+    def test_tail_excludes_warmup_and_uses_nearest_rank(self):
+        rows = [dict(r, round=i, cpu_ns=1000) for i in range(1, 6) for r in fixtures(SIBLINGS)]
+        # Among 120 timed calls the 119th sorted latency determines P99.
+        # Each build also has five 99 ms warmups, all excluded.
+        for row in rows:
+            if row["round"] == 1 and row["position"] in (1, 2, 3):
+                row["ns"] = {1: 2_000_000, 2: 4_000_000, 3: 7_000_000}[row["position"]]
+        out = StringIO()
+        with redirect_stdout(out):
+            summarize(rows)
+        self.assertEqual(out.getvalue().count("| 4.000 | 2 | 1 | 120 |"), 6)
+
     def test_output_and_rotations(self):
         costs = dict(zip(SIBLING_MASKS, (200, 150, 160, 120), strict=True))
         rows = [dict(r, round=i, cpu_ns=costs.get(r["driver"].replace("inplace-", "stripes-"), 999))
