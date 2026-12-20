@@ -2,13 +2,14 @@
 import argparse
 from collections import defaultdict
 import csv
+from itertools import permutations
 from pathlib import Path
 import random
 from statistics import mean, median
 import sys
 import tempfile
 
-from measure_team import BLANK_DRIVERS, PHOTOS, command, placement
+from measure_team import BLANK_DRIVERS, LOOK_DRIVERS, PHOTOS, command, placement
 from series import invoke, run
 from team_report import read
 
@@ -40,7 +41,8 @@ def graphics():
     yield "noise", noise
 
 
-def measure(folder, photos, rounds, seed):
+def measure(folder, photos, rounds, seed, variants):
+    orders = list(permutations(variants))
     batch, raw, png = (folder/name for name in ("frames", "raw", "out.png"))
     groups = defaultdict(list)
     groups[DIMS] = list(graphics())
@@ -66,7 +68,7 @@ def measure(folder, photos, rounds, seed):
             rng.shuffle(images)
             frames = [images[-1], *images, images[-1]]
             batch.write_bytes(b"".join(pixels for _, pixels in frames))
-            drivers = BLANK_DRIVERS[::-1] if trial % 2 else BLANK_DRIVERS
+            drivers = orders[trial % len(orders)]
             for order, driver in enumerate(drivers):
                 exe, args = command(driver)
                 calls = invoke(exe, dims, 8, batch, len(frames), *args, inplace=True,
@@ -79,7 +81,8 @@ def measure(folder, photos, rounds, seed):
                         writer.writerow([seed, trial+1, order, name, driver, source, digest, size, ns, cpu, peak])
 
 
-def report(rows):
+def report(rows, variants=BLANK_DRIVERS):
+    orders = list(permutations(variants))
     seen, reference = set(), {}
     groups, rounds = defaultdict(list), defaultdict(set)
     names = PHOTOS.union(GRAPHICS, CONTROLS)
@@ -87,11 +90,11 @@ def report(rows):
         seed, trial = int(r["seed"]), int(r["round"])
         image, driver = r["image"], r["driver"]
         key = seed, trial, image, driver
-        if key in seen or trial < 1 or image not in names or driver not in BLANK_DRIVERS:
+        if key in seen or trial < 1 or image not in names or driver not in variants:
             raise ValueError("duplicate or unexpected frame")
         seen.add(key)
         rounds[seed].add(trial)
-        if int(r["order"]) != (BLANK_DRIVERS.index(driver) ^ ((trial-1) % 2)):
+        if int(r["order"]) != orders[(trial-1) % len(orders)].index(driver):
             raise ValueError("unexpected measurement order")
         identity = r["input_sha256"], r["output_sha256"], int(r["bytes"])
         if reference.setdefault(image, identity) != identity:
@@ -99,10 +102,10 @@ def report(rows):
         if min(int(r[f]) for f in ("bytes", "ns", "cpu_ns", "peak_kib")) <= 0:
             raise ValueError("invalid measurement")
         groups[image, driver].append(r)
-    if not rounds or any(len(values) % 2 or max(values) != len(values) for values in rounds.values()):
-        raise ValueError("expected complete pairs of rounds")
+    if not rounds or any(len(values) % len(orders) or max(values) != len(values) for values in rounds.values()):
+        raise ValueError("expected complete permutations")
     count = sum(map(len, rounds.values()))
-    if len(seen) != count*len(names)*len(BLANK_DRIVERS):
+    if len(seen) != count*len(names)*len(variants):
         raise ValueError("missing frame")
 
     def summary(images, driver):
@@ -113,12 +116,14 @@ def report(rows):
                 max(int(row["peak_kib"]) for row in calls))
 
     print(count, "rounds per image and driver")
-    print("image mean_ms CPU_ms P99_ms peak_KiB (Assist then Blank) mean_change CPU_change")
+    print("image driver mean_ms CPU_ms P99_ms peak_KiB mean_change CPU_change")
     cases = [(image, [image]) for image in (*GRAPHICS, *CONTROLS)]
     for label, images in [*cases, ("graphics", GRAPHICS), ("photos", sorted(PHOTOS))]:
-        a, b = (summary(images, d) for d in BLANK_DRIVERS)
-        print(label, *(f"{x:.3f}" if isinstance(x, float) else x for x in (*a, *b)),
-              f"{b[0]/a[0]-1:+.2%}", f"{b[1]/a[1]-1:+.2%}")
+        a = summary(images, variants[0])
+        for driver in variants:
+            b = summary(images, driver)
+            print(label, driver, *(f"{x:.3f}" for x in b[:3]), b[3],
+                  f"{b[0]/a[0]-1:+.2%}", f"{b[1]/a[1]-1:+.2%}")
 
 
 def main():
@@ -128,14 +133,16 @@ def main():
     modes.add_argument("--report", nargs="+")
     parser.add_argument("--seed", type=int, default=8490)
     parser.add_argument("--rounds", type=int, default=24)
+    parser.add_argument("--look", action="store_true", help="include sampled retries")
     args = parser.parse_args()
+    variants = LOOK_DRIVERS if args.look else BLANK_DRIVERS
     if args.report:
-        report(r for path in args.report for r in read(path))
+        report((r for path in args.report for r in read(path)), variants)
     else:
-        if args.rounds < 2 or args.rounds % 2:
-            parser.error("use complete pairs of rounds")
+        if args.rounds < 1 or args.rounds % len(list(permutations(variants))):
+            parser.error("use complete permutations of the encoders")
         with tempfile.TemporaryDirectory() as folder:
-            measure(Path(folder), args.photos, args.rounds, args.seed)
+            measure(Path(folder), args.photos, args.rounds, args.seed, variants)
 
 
 if __name__ == "__main__":
