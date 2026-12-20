@@ -10,7 +10,7 @@ import tempfile
 
 from history_study import images
 from measure_team import (
-    STEAL_DRIVERS, REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS,
+    GRAIN_CODES, GRAIN_DRIVERS, STEAL_DRIVERS, REUSE_DRIVERS, ADJACENT_DRIVERS, SETTLE_DRIVERS, REACH_DRIVERS, WRITE_DRIVERS, TOKEN_DRIVERS, CARRY_DRIVERS, COMBINED_DRIVERS,
     DISPATCH_CODES, EMISSION_DRIVERS, INDEX, POOL_WIDTHS, PROBE_BINARIES,
     RECOVERY_DRIVERS, SHORTEN_DRIVERS, SHIFT_BUILDS, SHIFT_IDENTICAL, SHIFT_CODES, SHIFTS, TUNING, binary, command, placement,
 )
@@ -51,7 +51,7 @@ def measure(folder, grouped, writer, variants=VARIANTS):
         batch.write_bytes(b"".join(raw for _, raw in frames))
         hashes = [run.digest(raw) for _, raw in frames]
         for driver, n in variants:
-            if driver in SHIFT_CODES or driver in SCHEDULES or driver in SHIFT_BUILDS:
+            if driver in SHIFT_CODES or driver in SCHEDULES or driver in SHIFT_BUILDS or driver in GRAIN_CODES:
                 exe, args = command(driver)
             else:
                 exe, args = driver, (1,)
@@ -88,6 +88,8 @@ def report(rows, reference, variants=VARIANTS):
         policy = "stable" if driver in PROBE_BINARIES else driver
         if driver == "stripes-whole4":
             policy = "stripes-whole"
+        if driver in GRAIN_CODES:
+            policy = "stripes-paired16"
         if driver in SCHEDULES or driver in SHIFT_IDENTICAL:
             policy = "stripes-shift8"
         key = r["shape"], source, n, "full" if full else policy
@@ -117,6 +119,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--grain", action="store_true", help="compare eight versus sixteen stripes")
     mode.add_argument("--steal", action="store_true", help="compare stripe takeover policies")
     mode.add_argument("--reuse", action="store_true", help="compare suffix price buffers")
     mode.add_argument("--adjacent", action="store_true", help="compare adjacent suffix calculations")
@@ -138,7 +141,9 @@ def main():
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     variants = PROBES if args.probes else STABLE if args.tuning else VARIANTS
-    if args.steal:
+    if args.grain:
+        variants = [(d, 8) for d in GRAIN_DRIVERS]
+    elif args.steal:
         variants = [(d, 8) for d in STEAL_DRIVERS]
     elif args.reuse:
         variants = [(d, 8) for d in REUSE_DRIVERS]

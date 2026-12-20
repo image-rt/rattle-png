@@ -165,12 +165,19 @@ STEAL = {"steal": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in STEAL_DRIVERS
 ]}
 STEAL_SMT = {"steal-smt": STEAL["steal"]}
+GRAIN_CODES = {"stripes-paired16": 2, "stripes-take16": 102}
+GRAIN_DRIVERS = ("stripes-plain8", "stripes-assist", *GRAIN_CODES)
+GRAIN = {"grain": WARM[:2] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in GRAIN_DRIVERS
+]}
+GRAIN_SMT = {"grain-smt": GRAIN["grain"]}
 SHIFT_IDENTICAL = frozenset((*EMISSION_DRIVERS, *COMBINED_DRIVERS, *CARRY_DRIVERS, *TOKEN_DRIVERS,
                              *WRITE_DRIVERS, *REACH_DRIVERS, *SETTLE_DRIVERS, *ADJACENT_DRIVERS, *REUSE_DRIVERS, *STEAL_DRIVERS))
 SHIFT_GROUPS = (SHORTEN_DRIVERS, RECOVERY_DRIVERS, EMISSION_DRIVERS, COMBINED_DRIVERS, CARRY_DRIVERS,
                 TOKEN_DRIVERS, WRITE_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS, REUSE_DRIVERS, STEAL_DRIVERS)
 SHIFT_BUILDS = frozenset(name for group in SHIFT_GROUPS for name in group)
-CPU_STUDIES = {"steal": STEAL, "steal-smt": STEAL_SMT,
+CPU_STUDIES = {"grain": GRAIN, "grain-smt": GRAIN_SMT,
+               "steal": STEAL, "steal-smt": STEAL_SMT,
                "siblings": SIBLINGS, "reuse": REUSE, "adjacent": ADJACENT, "settle": SETTLE, "reach": REACH, "writes": WRITES, "tokens": TOKENS, "carry": CARRY,
                "combined": COMBINED, "emission": EMISSION,
                "recovery": RECOVERY, "shortening": SHORTENING, "pools": POOLS, "dispatch": DISPATCH,
@@ -215,7 +222,7 @@ def check_siblings(allowed, root=Path("/sys/devices/system/cpu")):
 def placement(driver, trial):
     """Rotate child thread placements on the two L3 groups of this 395."""
     name = binary(driver)
-    if name in POOL_WIDTHS or name in SHIFT_BUILDS or name in SIBLING_MASKS:
+    if name in POOL_WIDTHS or name in SHIFT_BUILDS or name in SIBLING_MASKS or name in GRAIN_CODES:
         width, siblings = SIBLING_MASKS.get(name, (POOL_WIDTHS.get(name, 4), False))
         # Each set stays within one L3 domain. Adding SMT siblings keeps
         # the physical core assignment and worker count unchanged.
@@ -233,6 +240,8 @@ def placement(driver, trial):
 
 
 def command(name):
+    if name in GRAIN_CODES:
+        return "stripes-grain", (GRAIN_CODES[name],)
     if name in STEAL_CODES:
         return "stripes-steal", (STEAL_CODES[name],)
     if name in SIBLING_MASKS:
@@ -299,11 +308,11 @@ def prepare(folder, photos, variants):
 
 
 def assignment(variants, driver, trial, offset=0):
-    if variants is SIBLINGS or variants is STEAL_SMT:
+    if variants in (SIBLINGS, STEAL_SMT, GRAIN_SMT):
         if driver.startswith("series-"):
             # Keep both warm serial controls on CPUs 0-15.
             return (frozenset(range(16)),)
-        if variants is STEAL_SMT:
+        if variants in (STEAL_SMT, GRAIN_SMT):
             return placement("inplace-plain8-smt2", trial + offset)
         return placement(driver, trial + offset)
     if offset:
@@ -359,6 +368,10 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--grain", action="store_const", const=GRAIN, dest="variants",
+                       help="compare eight and sixteen stripes on eight workers")
+    study.add_argument("--grain-smt", action="store_const", const=GRAIN_SMT, dest="variants",
+                       help="compare stripe counts with SMT on CPU pairs")
     study.add_argument("--steal", action="store_const", const=STEAL, dest="variants",
                        help="compare pending stripe takeover under four-core sets")
     study.add_argument("--steal-smt", action="store_const", const=STEAL_SMT, dest="variants",
@@ -448,12 +461,12 @@ def main():
     allowed = os.sched_getaffinity(0)
     if args.waits and not mode_uses_cpu(args.variants):
         parser.error("--waits requires a study with CPU timing")
-    pinned = (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY, TOKENS, WRITES, REACH, SETTLE, ADJACENT, REUSE, STEAL)
+    pinned = (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY, TOKENS, WRITES, REACH, SETTLE, ADJACENT, REUSE, STEAL, GRAIN)
     if args.variants in pinned and allowed != set(range(16)):
         parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
-    if args.sibling_offset and args.variants not in (SIBLINGS, STEAL_SMT):
-        parser.error("--sibling-offset requires --siblings or --steal-smt")
-    if args.variants in (SIBLINGS, STEAL_SMT):
+    if args.sibling_offset and args.variants not in (SIBLINGS, STEAL_SMT, GRAIN_SMT):
+        parser.error("--sibling-offset requires --siblings, --steal-smt or --grain-smt")
+    if args.variants in (SIBLINGS, STEAL_SMT, GRAIN_SMT):
         try:
             check_siblings(allowed)
         except (ValueError, OSError) as error:

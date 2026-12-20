@@ -7,7 +7,7 @@ import sys
 
 from measure_team import (
     AFFINITY, BALANCED, BUDGET, GUARDED, HISTORY, INPLACE, KEYS, LANES, MAJORITY, MEMORY,
-    SIBLING_MASKS, SHIFT_IDENTICAL, DISPATCH_CODES, POOL_WIDTHS, LOOP_BINARIES, PROBE_BINARIES, CPU_STUDIES, PHOTOS,
+    GRAIN_CODES, SIBLING_MASKS, SHIFT_IDENTICAL, DISPATCH_CODES, POOL_WIDTHS, LOOP_BINARIES, PROBE_BINARIES, CPU_STUDIES, PHOTOS,
     PLACED, STANDARD, WORKER_BINARIES, binary,
 )
 
@@ -53,6 +53,8 @@ def summarize(rows):
             identity = "stripes-majority4"
         if identity == "stripes-whole4":
             identity = "stripes-whole"
+        if identity in GRAIN_CODES:
+            identity = "stripes-paired16"
         if identity in SIBLING_MASKS:
             identity = "stripes-plain8"
         if identity in DISPATCH_CODES or identity in POOL_WIDTHS or identity in SHIFT_IDENTICAL:
@@ -75,7 +77,7 @@ def summarize(rows):
     if set(inputs) != PHOTOS or rounds != set(range(1, len(rounds) + 1)):
         raise ValueError("expected complete photos and consecutive rounds")
     shift_modes = ("shifts", "dispatch", "pools", "shortening", "recovery", "emission", "combined",
-                   "carry", "tokens", "writes", "reach", "settle", "adjacent", "reuse", "siblings", "steal", "steal-smt")
+                   "carry", "tokens", "writes", "reach", "settle", "adjacent", "reuse", "siblings", "steal", "steal-smt", "grain", "grain-smt")
     for mode, drivers in variants.items():
         precision = 5 if mode in ("probes", *shift_modes) else 2
         goal = 12 if mode in ("tuning", "probes", *shift_modes) else 10
@@ -115,7 +117,7 @@ def summarize(rows):
             typical = {name: median(vals) for name, vals in times.items()}
             ns = mean(typical.values())
             tail = p95(x for vals in times.values() for x in vals)
-            if mode in ("siblings", "steal", "steal-smt"):
+            if mode in ("siblings", "steal", "steal-smt", "grain", "grain-smt"):
                 ordered = sorted(x for group in times.values() for x in group)
                 tail_rows.append((driver, mean(ordered), ordered[(99*len(ordered)-1)//100],
                                   sum(x > 2_000_000 for x in ordered),
