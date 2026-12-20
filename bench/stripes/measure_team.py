@@ -102,6 +102,15 @@ POOL_WIDTHS = {f"stripes-pool{k}": k for k in (2, 4, 8)}
 POOLS = {"pools": WARM[:2] + [("inplace-shift8", 8)] + [
     (name.replace("stripes-", "inplace-"), 8) for name in POOL_WIDTHS
 ]}
+# All four placements use the same eight-worker Plain 8 executable.
+# Values give physical cores per set and whether their SMT siblings are eligible.
+SIBLING_MASKS = {
+    "stripes-plain8": (4, False), "stripes-plain8-pair": (2, False),
+    "stripes-plain8-smt4": (4, True), "stripes-plain8-smt2": (2, True),
+}
+SIBLINGS = {"siblings": WARM[:2] + [
+    (name.replace("stripes-", "inplace-"), 8) for name in SIBLING_MASKS
+]}
 SHORTEN_DRIVERS = ("stripes-pool4", "stripes-whole", "stripes-whole4", "stripes-smooth")
 SHORTENING = {"shortening": WARM[:2] + [
     (name.replace("stripes-", "inplace-"), 8) for name in SHORTEN_DRIVERS
@@ -155,7 +164,7 @@ SHIFT_IDENTICAL = frozenset((*EMISSION_DRIVERS, *COMBINED_DRIVERS, *CARRY_DRIVER
 SHIFT_GROUPS = (SHORTEN_DRIVERS, RECOVERY_DRIVERS, EMISSION_DRIVERS, COMBINED_DRIVERS, CARRY_DRIVERS,
                 TOKEN_DRIVERS, WRITE_DRIVERS, REACH_DRIVERS, SETTLE_DRIVERS, ADJACENT_DRIVERS, REUSE_DRIVERS)
 SHIFT_BUILDS = frozenset(name for group in SHIFT_GROUPS for name in group)
-CPU_STUDIES = {"reuse": REUSE, "adjacent": ADJACENT, "settle": SETTLE, "reach": REACH, "writes": WRITES, "tokens": TOKENS, "carry": CARRY,
+CPU_STUDIES = {"siblings": SIBLINGS, "reuse": REUSE, "adjacent": ADJACENT, "settle": SETTLE, "reach": REACH, "writes": WRITES, "tokens": TOKENS, "carry": CARRY,
                "combined": COMBINED, "emission": EMISSION,
                "recovery": RECOVERY, "shortening": SHORTENING, "pools": POOLS, "dispatch": DISPATCH,
                "shifts": SHIFTS, "probes": PROBES, "tuning": TUNING,
@@ -182,14 +191,30 @@ def binary(driver):
     return driver.replace("recycle-", "stripes-").replace("inplace-", "stripes-")
 
 
+def check_siblings(allowed, root=Path("/sys/devices/system/cpu")):
+    """Require this study's 16 physical cores and two L3 groups."""
+    if set(allowed) != set(range(32)):
+        raise ValueError("use taskset -c 0-31 for the sibling study")
+    for cpu in range(32):
+        info = root / f"cpu{cpu}"
+        core = cpu % 16
+        siblings = (info / "topology/thread_siblings_list").read_text().strip()
+        cache = (info / "cache/index3/shared_cpu_list").read_text().strip()
+        expected = "0-7,16-23" if core < 8 else "8-15,24-31"
+        if siblings != f"{core},{core+16}" or cache != expected:
+            raise ValueError(f"unexpected SMT or L3 layout at CPU {cpu}")
+
+
 def placement(driver, trial):
     """Rotate child thread placements on the two L3 groups of this 395."""
     name = binary(driver)
-    if name in POOL_WIDTHS or name in SHIFT_BUILDS:
-        width = POOL_WIDTHS.get(name, 4)
-        # Give each task a pair of cores, then merge adjacent pairs
-        # within each L3 domain. All tasks retain the same mask per batch.
-        masks = [frozenset(range(base, base + width)) for base in range(0, 16, width)]
+    if name in POOL_WIDTHS or name in SHIFT_BUILDS or name in SIBLING_MASKS:
+        width, siblings = SIBLING_MASKS.get(name, (POOL_WIDTHS.get(name, 4), False))
+        # Each set stays within one L3 domain. Adding SMT siblings keeps
+        # the physical core assignment and worker count unchanged.
+        offsets = (0, 16) if siblings else (0,)
+        masks = [frozenset(c + offset for c in range(base, base + width) for offset in offsets)
+                 for base in range(0, 16, width)]
         return tuple(masks[((i + trial) % 8) * 2 // width] for i in range(8))
     if (driver, 7) not in PLACED or driver.endswith("-free"):
         return None
@@ -201,6 +226,8 @@ def placement(driver, trial):
 
 
 def command(name):
+    if name in SIBLING_MASKS:
+        name = "stripes-plain8"
     if name in POOL_WIDTHS:
         name = "stripes-shift8"
     if name in SHIFT_BUILDS:
@@ -288,10 +315,14 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
                     arg = n if name_of_binary.startswith("stripes-") else 6
                     if mode != "cold":
                         exe, extra = command(name_of_binary)
+                        cores = placement(driver, i)
+                        if variants is SIBLINGS and n == 1:
+                            # Keep both warm serial controls on CPUs 0-15.
+                            cores = (frozenset(range(16)),)
                         calls = invoke(exe, dims, arg, batch, len(frames), *extra,
                                        recycle=driver.startswith("recycle-"),
                                        inplace=driver.startswith("inplace-"), cpu=cpu,
-                                       cores=placement(driver, i), waits=waits)
+                                       cores=cores, waits=waits)
                     else:
                         calls = (run.invoke(driver, "encode", dims, arg, folder / name)
                                  for name in names)
@@ -309,6 +340,8 @@ def measure(folder, photos, rounds, writer, variants=STANDARD, seed=8194, waits=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--siblings", action="store_const", const=SIBLINGS, dest="variants",
+                       help="vary Plain 8 CPU set width and SMT eligibility")
     study.add_argument("--reuse", action="store_const", const=REUSE, dest="variants",
                        help="compare suffix price buffers with Plain 8 and Single Write")
     study.add_argument("--adjacent", action="store_const", const=ADJACENT, dest="variants",
@@ -393,6 +426,11 @@ def main():
     pinned = (POOLS, SHORTENING, RECOVERY, EMISSION, COMBINED, CARRY, TOKENS, WRITES, REACH, SETTLE, ADJACENT, REUSE)
     if args.variants in pinned and allowed != set(range(16)):
         parser.error("use taskset -c 0-15 for the shared and partitioned CPU sets")
+    if args.variants is SIBLINGS:
+        try:
+            check_siblings(allowed)
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
     if args.variants is AFFINITY and not set(range(32)) <= allowed:
         parser.error("the affinity study requires CPUs 0 through 31")
     if args.rounds < 1 or args.output.exists():
