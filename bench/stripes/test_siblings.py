@@ -63,6 +63,14 @@ class Siblings(unittest.TestCase):
             self.assertIn("inplace-plain8 inplace-plain8-smt4 cpu_ns 1 -20.00%", out.getvalue())
             self.assertIn("inplace-plain8-pair inplace-plain8-smt2 cpu_ns 1 -20.00%", out.getvalue())
             self.assertIn("inplace-plain8-smt4 inplace-plain8-smt2 cpu_ns 1 -25.00%", out.getvalue())
+            self.assertNotIn("p95_wait", out.getvalue())
+            waits = [dict(r, max_wait_ns=9_000_000 if not r["position"] else
+                          (1000 if r["driver"] == "inplace-plain8-smt2" else 0)) for r in rows]
+            windows([waits], SIBLINGS)
+            self.assertIn("inplace-plain8-pair inplace-plain8-smt2 p95_wait 0 +1.00", out.getvalue())
+            del waits[1]["max_wait_ns"]
+            with self.assertRaisesRegex(ValueError, "run queue"):
+                windows([waits], SIBLINGS)
             with self.assertRaisesRegex(ValueError, "complete rotations"):
                 windows([[r for r in rows if r["round"] < 12]], SIBLINGS)
             for driver, _ in SIBLINGS["siblings"][3:]:

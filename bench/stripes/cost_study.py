@@ -115,10 +115,12 @@ def windows(sweeps, study=COST):
     # Validate images, output hashes, order, warmup and coverage across files.
     with redirect_stdout(StringIO()):
         summarize(rows)
+    track_wait = study == SIBLINGS and "max_wait_ns" in rows[0]
+    metrics = ("ns", "cpu_ns", "max_wait_ns") if track_wait else ("ns", "cpu_ns")
     for r in rows:
         if int(r["position"]):
             block = (int(r["round"]) - 1) // width
-            for metric in ("ns", "cpu_ns"):
+            for metric in metrics:
                 samples[metric, block, r["driver"]][r["image"]].append(int(r[metric]))
     total = max(int(r["round"]) for r in rows) // width
     print(total, "paired rotations of", width, "rounds each")
@@ -163,6 +165,16 @@ def windows(sweeps, study=COST):
                 print(control, end=" ")
             print(driver, metric, sum(d < 0 for d in changes), f"{median(changes):+.2%}",
                   f"{min(changes):+.2%}", f"{max(changes):+.2%}")
+
+    if track_wait:
+        # A rotation can have zero wait, so compare absolute differences.
+        waits = {d: [p95(x for group in samples["max_wait_ns", i, d].values() for x in group)
+                     for i in range(total)] for d in drivers[2:]}
+        print("control driver metric lower median_delta_us min_delta_us max_delta_us")
+        for control, driver in comparisons:
+            changes = [(v-b)/1000 for v, b in zip(waits[driver], waits[control], strict=True)]
+            print(control, driver, "p95_wait", sum(d < 0 for d in changes),
+                  f"{median(changes):+.2f}", f"{min(changes):+.2f}", f"{max(changes):+.2f}")
 
 
 def main():
