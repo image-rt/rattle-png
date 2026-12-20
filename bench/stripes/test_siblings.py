@@ -73,6 +73,7 @@ class Siblings(unittest.TestCase):
         with redirect_stdout(out):
             summarize(rows)
         self.assertEqual(out.getvalue().count("| 4.000 | 2 | 1 | 120 |"), 6)
+        self.assertIn("| inplace-plain8 | 0.206 | 5.26× |", out.getvalue())
 
     def test_output_and_rotations(self):
         costs = dict(zip(SIBLING_MASKS, (200, 150, 160, 120), strict=True))
